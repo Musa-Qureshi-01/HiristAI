@@ -1,6 +1,0 @@
-packages:
-  - 'apps/web'
-  - 'packages/design-system'
-  - 'packages/shared-typescript'
-  - 'packages/contracts/typescript'
-  - 'packages/config/*'

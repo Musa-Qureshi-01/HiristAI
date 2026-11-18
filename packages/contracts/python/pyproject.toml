@@ -1,6 +1,0 @@
-[project]
-name = "hiristai-contracts"
-version = "0.1.0"
-description = "Shared contracts: models, events, enums, schemas"
-requires-python = ">=3.12"
-dependencies = ["pydantic>=2.10.4"]
