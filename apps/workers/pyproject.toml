@@ -1,0 +1,27 @@
+[project]
+name = "hiristai-workers"
+version = "0.1.0"
+description = "HiristAI Celery workers"
+requires-python = ">=3.12"
+dependencies = [
+    "celery[redis]>=5.4.0",
+    "kombu>=5.4.2",
+    "redis>=5.2.1",
+    "httpx>=0.28.1",
+    "structlog>=24.4.0",
+    "pydantic>=2.10.4",
+    "pydantic-settings>=2.7.0",
+    "sentry-sdk[celery]>=2.19.2",
+    "opentelemetry-instrumentation-celery>=0.50b0",
+]
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=8.3.4",
+    "pytest-asyncio>=0.25.1",
+    "ruff>=0.9.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

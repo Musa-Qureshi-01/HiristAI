@@ -1,0 +1,29 @@
+{
+  "name": "hiristai",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/design-system",
+    "packages/shared-typescript",
+    "packages/contracts/typescript",
+    "packages/config/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "type-check": "turbo run type-check",
+    "test": "turbo run test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\""
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=9"
+  },
+  "packageManager": "pnpm@9.14.4"
+}
