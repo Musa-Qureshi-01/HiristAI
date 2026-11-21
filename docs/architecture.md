@@ -1,206 +1,185 @@
-# HiristAI Beta Architecture
+# HiristAI Architecture
 
-**Status:** Approved planning baseline  
-**Audience:** Product and engineering  
-**Scope:** India-first private beta, up to 100 active job seekers
+**Status:** Module-first beta architecture  
+**Market:** India-first private beta  
+**Capacity:** Up to 100 active users  
+**Architecture style:** Modular monolith behind an API Gateway, with asynchronous workers for long-running work
 
-## 1. Architecture goals
+## 1. Architecture intent
 
-HiristAI helps an individual job seeker discover suitable openings, tailor truthful application material, and prepare an application without taking away the final submission decision. The beta must be inexpensive to run, straightforward for one founder to operate, and safe with sensitive candidate data.
+HiristAI is built as a set of seven independently owned domain modules. The modules share one deployable backend for the beta, one database, and a small set of shared platform services. This keeps founder operations simple while preserving strict module boundaries so a high-load module can later become an independent service without changing its public contract.
 
-The architecture optimizes for these outcomes:
+The API Gateway is the only public backend entry point. It authenticates and authorizes requests, applies rate limits, validates request shape, routes each request to a module, and returns a consistent API response. Modules must not call another module's database tables directly; they communicate through internal interfaces and domain events.
 
-- A complete, observable path from a company career page to a user-submitted application.
-- Direct company career pages as the primary job source, supplemented by vetted free platforms with a visible source-confidence label.
-- A Chrome extension that fills supported application forms but never clicks the final Submit control.
-- AI used only where it adds value: profile extraction, matching, tailoring, and ambiguous form-field assistance.
-- Managed infrastructure and actionable alerts rather than a complex operations stack.
-
-## 2. Scope boundaries
-
-### Included in beta
-
-- Responsive web app and Chrome extension.
-- Resume/CV upload, structured candidate profile, saved filters, and target-company list.
-- AI-recommended companies, job matching, and source-confidence labels.
-- Career-page monitoring twice each weekday and once per weekend day.
-- Tailored resume and cover-note drafts requiring user approval.
-- Application tracking and notifications when an approved application is ready.
-- Auto-fill for Greenhouse, Lever, Workday, and explicitly tested company-specific forms.
-
-### Excluded from beta
-
-- Native iOS or Android clients.
-- Fully autonomous application submission.
-- A promise to support every custom application form.
-- Unapproved scraping, login bypasses, CAPTCHA bypasses, or integrations that violate a source's terms.
-- A credential vault as a required beta feature. Users log in in their own browser by default.
-
-## 3. Recommended system shape
-
-Use the existing TypeScript monorepo as a TypeScript-first modular system. This minimizes context switching and operating overhead for the founder while allowing services to be separated later if load or reliability demands it.
+## 2. System overview
 
 ```text
-                         ┌──────────────────────────────────┐
-                         │            Web app               │
-                         │ Next.js: profile, jobs, review,  │
-                         │ tracker, company preferences     │
-                         └──────────────┬───────────────────┘
-                                        │ HTTPS / session
-                         ┌──────────────▼───────────────────┐
-                         │       Application API layer      │
-                         │ Next.js route handlers + domain  │
-                         │ services + authorization         │
-                         └───────┬───────────┬──────────────┘
-                                 │           │
-                 ┌───────────────▼───┐   ┌───▼────────────────┐
-                 │ Managed Postgres   │   │ Object storage      │
-                 │ users, jobs,      │   │ encrypted resumes & │
-                 │ applications      │   │ generated documents │
-                 └───────┬───────────┘   └─────────────────────┘
-                         │
-              ┌──────────▼──────────┐      ┌────────────────────┐
-              │ Queue + scheduler   │─────▶│ Source adapters     │
-              │ retryable background│      │ careers pages and   │
-              │ work                │      │ permitted platforms │
-              └───────┬─────────────┘      └────────────────────┘
-                      │
-          ┌───────────▼───────────┐       ┌─────────────────────┐
-          │ AI orchestration       │       │ Notifications       │
-          │ structured outputs,    │──────▶│ email + web push    │
-          │ budget and evaluation  │       └─────────────────────┘
-          └───────────┬───────────┘
-                      │
-          ┌───────────▼───────────────────────────────────────┐
-          │ Chrome extension                                   │
-          │ reads active job page; opens/fills supported form; │
-          │ displays completion state; user clicks Submit      │
-          └───────────────────────────────────────────────────┘
+                         ┌──────────────────────────────┐
+                         │          Web app             │
+                         │ profile, jobs, review,       │
+                         │ applications, tracker        │
+                         └──────────────┬───────────────┘
+                                        │ HTTPS
+                         ┌──────────────▼───────────────┐
+                         │          API Gateway         │
+                         │ auth context · validation ·  │
+                         │ rate limits · routing · audit│
+                         └───────┬──────────────────────┘
+                                 │
+ ┌───────────────────────────────▼────────────────────────────────┐
+ │                     HiristAI modular backend                    │
+ │                                                                  │
+ │  1 Job Sources       2 Job Ingestion       3 Candidate          │
+ │  4 Resumes           5 Matching            6 Application Assist │
+ │  7 Applications                                                │
+ └───────────┬──────────────────────────────────────┬─────────────┘
+             │                                      │
+      ┌──────▼────────┐                     ┌───────▼─────────┐
+      │ Managed Postgres│                    │ Queue + workers │
+      │ module-owned    │                    │ scans, parsing, │
+      │ schemas/tables  │                    │ matching, AI    │
+      └──────┬──────────┘                    └───────┬─────────┘
+             │                                       │
+      ┌──────▼──────────┐                   ┌────────▼─────────┐
+      │ Private object   │                   │ Chrome extension │
+      │ storage: resumes │                   │ supported-form    │
+      │ and exports      │                   │ auto-fill only    │
+      └──────────────────┘                   └──────────────────┘
 ```
 
-### Component responsibilities
+## 3. Platform layer
 
-**Web app (`apps/web`)**
+### 3.1 API Gateway
 
-- Candidate onboarding, profile, target companies, filters, jobs feed, material review, tracker, and account deletion.
-- Communicates only with authenticated API endpoints; never handles third-party job-site passwords.
+The gateway is developed before all domain modules. It owns:
 
-**Application API and domain services**
+- Versioned REST endpoints under `/api/v1`.
+- Request IDs, structured logs, consistent error responses, validation, and pagination conventions.
+- Authentication-token verification and propagation of user identity/roles to modules.
+- Per-user, per-IP, and per-endpoint rate limits.
+- Idempotency keys for operations that must not run twice, including document generation and application creation.
+- Feature flags for staged module and provider rollouts.
+- Audit events for sensitive actions.
 
-- Owns user authorization, validation, job deduplication, application state transitions, notifications, usage limits, and audit events.
-- Starts background work through a queue; request handlers do not crawl pages or wait on long AI calls.
+The gateway does not implement job parsing, matching, resume tailoring, or browser automation logic. It only orchestrates authenticated requests to the owning module.
 
-**Background worker and scheduler**
+### 3.2 Authentication and authorization
 
-- Runs source checks on the agreed cadence, respects per-source policies, compares content hashes, extracts jobs, and enqueues matching.
-- Retries transient work with bounded attempts and sends failures to an operator-visible dead-letter view.
+Authentication is developed immediately after the gateway. It provides signup/sign-in, email verification, password recovery or supported identity-provider login, session/token lifecycle, and consent capture.
 
-**AI orchestration layer**
+Authorization is ownership-first: users can access only their own candidate profile, documents, matches, application packages, and application history. A founder/operator role can view operational diagnostics but not document contents or credentials by default. Every module uses the same authenticated principal and policy helpers.
 
-- Converts resumes into structured facts, scores fit against job requirements, drafts tailored content, and answers form questions from approved profile facts.
-- Uses structured outputs and provenance links. It must refuse to invent qualifications, jobs, dates, credentials, or answers that cannot be supported by user data.
-- Enforces per-user and global budget caps before model calls. New or changed job content is the only trigger for automatic matching work.
+### 3.3 Shared services
 
-**Chrome extension**
+- **Postgres:** transactional source of truth. Each module owns its tables and migrations.
+- **Object storage:** private encrypted storage for source resumes and generated files. Database records store object references, never public URLs.
+- **Queue and worker:** scheduled source scans, parsing, matching, AI generation, export, and notification jobs. Long-running work is not run in HTTP request handlers.
+- **AI adapter:** a shared, provider-agnostic client with structured outputs, model routing, cost caps, redacted logs, and evaluation hooks. It is a technical dependency, not an eighth domain module.
+- **Notification adapter:** email and web-push delivery with user preferences and retry handling.
+- **Observability:** error tracking, uptime checks, queue-depth alerts, correlation IDs, and a founder-facing failure queue.
 
-- Receives the user-approved candidate profile and application package through authenticated, short-lived access.
-- Contains adapters for Greenhouse, Lever, Workday, and each tested custom form. An adapter maps known fields deterministically; an assisted mode proposes answers for unknown fields.
-- Stops at the final submit action. It never bypasses CAPTCHA, one-time-password, identity checks, assessments, or employer restrictions.
+## 4. Module boundaries
 
-## 4. Core user and data flows
+### Module 1 — Job Sources
 
-### 4.1 Discovery and matching
+**Purpose:** Integrate company career pages and approved third-party job providers through a standard adapter interface.
 
-1. The scheduler selects companies and permitted sources due for checking.
-2. A source adapter fetches the page or feed, records the fetch result, and calculates a normalized content hash.
-3. Only new or materially changed postings are parsed, deduplicated, and stored.
-4. Rules filter on location, experience, salary, work mode, skills, and job type before an AI match score is requested.
-5. The feed shows match score, source confidence, original source URL, discovery time, and why the role matched.
-6. The user saves, dismisses, or starts preparing an application.
+**Owns:** Source/provider configuration, access policy, provider credentials where legally permitted, rate-limit rules, health state, fetch schedule, and raw source-fetch records.
 
-### 4.2 Material approval and application preparation
+**Provides:** `SourceAdapter` contracts for listing jobs, fetching a job detail, reporting source health, and normalizing provider errors. It emits `source.fetch.completed` and `source.fetch.failed` events.
 
-1. A user chooses a job and requests a tailored package.
-2. AI creates a change-set against the source resume plus a cover-note draft; every generated claim is traceable to candidate profile facts or source resume text.
-3. The user reviews and approves the exact resume version and cover note.
-4. The application package becomes immutable and is linked to the job and its source snapshot.
-5. The extension opens the job application in the user's browser, where the user is already logged in, and fills supported fields.
-6. The extension notifies the user that preparation is complete and waits for the user's final Submit click.
-7. The extension records a completion signal; the tracker marks the application as submitted only after a user confirmation or detectable success page.
+**Does not own:** Standardized job records, candidate matching, or application state.
 
-### 4.3 Failure flow
+### Module 2 — Job Ingestion
 
-1. Every scheduled fetch, AI task, and extension run has a correlation ID and structured event log.
-2. Retryable errors use exponential backoff and a bounded retry count.
-3. Repeated failures are moved to a review queue and alert the operator through managed error tracking and uptime/task monitors.
-4. Users see a clear state: `ready`, `needs attention`, `unsupported`, `failed`, or `submitted`; silent failures are prohibited.
+**Purpose:** Turn raw source output into reliable, standardized job postings.
 
-## 5. Data model
+**Owns:** Normalization, canonical URLs, deduplication, content hashes, job snapshots, expiration/removal detection, and standardized job records.
 
-The schema should begin with these bounded aggregates:
+**Provides:** Searchable job postings with source URL, source-confidence label, discovery time, company, location, employment type, salary where present, and job-description snapshot. It emits `job.created`, `job.changed`, and `job.expired` events.
 
-- `User` and `AccountSettings`: identity, notification preferences, privacy consent, deletion status, and usage limits.
-- `CandidateProfile`: normalized, user-editable facts for contact details, work history, education, skills, preferences, notice period, and salary expectations.
-- `ResumeAsset` and `ResumeVersion`: encrypted source file metadata, extracted text, generated output, approval status, and provenance.
-- `Company` and `CompanySource`: user-selected or recommended companies; careers URLs, source policies, health state, and fetch cadence.
-- `JobPosting` and `JobSnapshot`: normalized vacancy, source URL, company, timestamps, confidence, raw-source reference, hash, and change history.
-- `Match`: user-to-job score, rule filters passed, explanatory reasons, and model/version metadata.
-- `ApplicationPackage`: a user-approved resume version, cover note, saved question answers, and package status.
-- `Application`: target job, package, extension run reference, lifecycle status, user confirmation, and timestamps.
-- `AutomationRun` and `AuditEvent`: adapter name/version, correlation ID, result, field-level non-sensitive diagnostics, and failure reason.
+**Does not own:** Provider access configuration or user-specific ranking.
 
-Keep raw resume files and generated documents in private object storage. Keep only object identifiers, metadata, and access policy references in Postgres. Encrypt data in transit and at rest, scope all queries by authenticated user, and make deletion an asynchronous, auditable workflow that removes storage objects and derived records.
+### Module 3 — Candidate
 
-## 6. Trust, safety, and compliance controls
+**Purpose:** Maintain the candidate's structured, user-editable career identity and job preferences.
 
-- The user makes the final application submission and retains control over each tailored document.
-- Show source provenance and confidence; never label a third-party listing as employer-verified unless the evidence supports it.
-- Maintain a source registry containing access method, allowed cadence, terms review date, failure policy, and owner.
-- Do not store job-site credentials in the initial beta. If a later opt-in vault is approved, require encryption-key separation, access logging, secrets rotation, a threat model, and an external security review before enabling it.
-- Never send candidate resumes or job data to an AI provider without a documented data-processing review and user-facing disclosure.
-- Redact secrets, credentials, and unnecessary personal data from logs and error reports.
-- Provide account and data deletion, including deletion of generated documents and derived profile data.
+**Owns:** Profile, contact details, work history, education, skills, certifications, work authorization, notice period, salary expectations, desired roles, locations, work mode, job type, and target-company list.
 
-## 7. Operational design
+**Provides:** A validated candidate profile for other modules and a fact ledger that identifies whether an answer is user-confirmed, resume-extracted, or missing. It emits `candidate.profile.updated`.
 
-Use managed Postgres, managed object storage, managed queue/scheduler, transactional email/web push, error tracking, and uptime/task monitoring. Start with one deployable API/web application and one worker deployment. Scale workers independently only when crawl or AI queues show sustained lag.
+**Does not own:** Resume files, generated resume versions, job records, or applications.
 
-The beta service objective is best-effort availability with monitored failures and next-business-day recovery. Publish internal runbooks for source outage, queue backlog, failed AI generation, extension adapter regression, and user data deletion.
+### Module 4 — Resumes
 
-## 8. Architecture decisions
+**Purpose:** Manage resume documents and create truthful, user-approved job-specific versions.
 
-### ADR-001: Build a vertical slice before broad coverage
+**Owns:** Resume upload, text extraction, parsing, source document metadata, versions, change sets, tailored documents, cover notes, generation jobs, exports, and approval state.
 
-**Decision:** Ship discovery, matching, tailoring, auto-fill, and user submit as one narrow end-to-end path before adding source or form breadth.  
-**Alternatives considered:** Discovery-first; automation-first.  
-**Why:** It validates the product's core promise with the lowest scope and operating risk.
+**Provides:** An immutable approved application package containing a specific resume version, cover note, provenance, and supported export format. It emits `resume.parsed`, `resume.version.approved`, and `application.package.ready`.
 
-### ADR-002: Use a TypeScript-first modular monorepo for beta
+**Does not own:** Candidate preferences, job ranking, browser actions, or application tracking.
 
-**Decision:** Extend the existing Next.js/Turborepo foundation with TypeScript domain services, a worker, and a Chrome extension.  
-**Alternatives considered:** Split FastAPI/Celery backend from day one; independent microservices.  
-**Why:** A single language and deployable shape reduces founder maintenance. Clear module boundaries preserve a future migration path.
+### Module 5 — Matching
 
-### ADR-003: Company career pages are the primary source
+**Purpose:** Decide which standardized jobs are relevant to which candidates and explain why.
 
-**Decision:** Monitor user-selected and recommended company career pages first; add only permitted supplemental platforms with confidence labels.  
-**Alternatives considered:** Depend on one major job board; aggregate every available listing immediately.  
-**Why:** It prioritizes source trust and control while reducing dependency on a single third party.
+**Owns:** Eligibility rules, rule-filter results, semantic match score, skill/keyword overlap, skill-gap insights, ranking, saved/dismissed feedback, and explanation metadata.
 
-### ADR-004: Human approval gates are mandatory
+**Provides:** A user-specific ranked job feed with source confidence, match reasons, and actionable states. It consumes `job.created`, `job.changed`, and `candidate.profile.updated` events; it emits `match.created` and `match.updated`.
 
-**Decision:** Require approval of tailored material and the final application submission.  
-**Alternatives considered:** Fully autonomous submission.  
-**Why:** It protects user agency, limits incorrect applications, and reduces compliance risk.
+**Does not own:** Job ingestion, generated resume content, or application-form filling.
 
-### ADR-005: Direct browser login is the beta default
+### Module 6 — Application Assistant
 
-**Decision:** The extension uses the user's existing authenticated browser session; credential storage is deferred.  
-**Alternatives considered:** Store encrypted job-site passwords from day one.  
-**Why:** It removes the largest secrets-management risk while retaining the core auto-fill experience.
+**Purpose:** Use the Chrome extension to prepare supported application forms from an approved application package.
 
-### ADR-006: AI runs only after deterministic filtering and change detection
+**Owns:** Extension session, supported-platform adapters, form extraction, field identification, candidate-data mapping, fill plan, extension-run diagnostics, unsupported-form state, and completion signal.
 
-**Decision:** Use rules and content hashes before LLM calls, structured outputs during calls, and usage caps around calls.  
-**Alternatives considered:** Re-process every listing for every user on every scan.  
-**Why:** This protects quality, latency, and beta operating costs.
+**Provides:** A browser-side prepared application. It maps only approved candidate facts and approved package content to supported fields. It stops before final submission, CAPTCHA, assessment, identity verification, or ambiguous high-impact questions. It emits `application.prepared`, `application.needs.attention`, and `application.assistant.failed`.
+
+**Does not own:** Third-party job-site credentials, job discovery, document approval, or final application status.
+
+### Module 7 — Applications
+
+**Purpose:** Track the user's application lifecycle and immutable record of what was sent.
+
+**Owns:** Application records, activity timeline, status transitions, submission confirmations, follow-up reminders, notes, and outcome statuses such as applied, shortlisted, interview, offer, rejected, and withdrawn.
+
+**Provides:** The application tracker, history, reporting, and notification triggers. It consumes package and assistant events but marks a job `applied` only after the user confirms submission or a supported success page is detected.
+
+**Does not own:** Job parsing, resume generation, or form filling.
+
+## 5. Module dependencies
+
+```text
+API Gateway → Authentication
+
+Job Sources → Job Ingestion
+Candidate → Resumes
+Job Ingestion + Candidate → Matching
+Candidate + Resumes + Job Ingestion → Application Assistant
+Job Ingestion + Resumes + Application Assistant → Applications
+```
+
+The modules are delivered in the following order: Job Sources, Job Ingestion, Candidate, Resumes, Matching, Application Assistant, then Applications. This keeps external-provider work and the standardized job catalog stable before user-facing intelligence is layered on top.
+
+## 6. Security and data rules
+
+- The Chrome extension uses the user's existing browser login. Job-site credentials are not stored in the beta.
+- The user approves tailored material and makes the final Submit click.
+- Resume files and generated documents are private, encrypted, and accessible only with short-lived, user-scoped authorization.
+- AI may rewrite truthful user facts but may not invent qualifications, employers, titles, dates, skills, or application answers.
+- Source adapters must comply with provider access rules; no CAPTCHA bypass, login bypass, or unapproved scraping is allowed.
+- Logs and error reports exclude resumes, passwords, tokens, and unnecessary personal data.
+- Account deletion removes profile data, generated documents, and application history according to the retention policy.
+
+## 7. Scaling path
+
+For the beta, the backend is a modular monolith with separate worker processes. When operational evidence justifies it, extract in this order:
+
+1. Job Sources and Job Ingestion, because provider traffic and source failures scale independently.
+2. Matching and AI generation workloads, because they are compute- and cost-sensitive.
+3. Application Assistant coordination, if extension activity becomes high-volume.
+
+Public API contracts and domain events must remain stable through any extraction.
