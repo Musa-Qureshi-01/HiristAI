@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import express from "express";
+import type { RequestHandler } from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createGatewayApp } from "./app.js";
@@ -43,8 +44,40 @@ function gatewayConfig(coreApiUrl: string, overrides: Partial<GatewayConfig> = {
     rateLimitPerMinute: 50,
     corsAllowedOrigins: [],
     readinessToken: "test-readiness-token",
+    clerk: {
+      secretKey: "sk_test_placeholder",
+      publishableKey: "pk_test_placeholder",
+      authorizedParties: ["http://localhost:3000"],
+      webhookSigningSecret: "whsec_placeholder",
+    },
+    internalJwt: {
+      issuer: "hiristai-api-gateway",
+      audience: "hiristai-core-api",
+      activeKeyId: "test-key",
+      ed25519PrivateKeyBase64: "test-placeholder",
+      ttlSeconds: 300,
+      clockToleranceSeconds: 30,
+      additionalPublicJwks: '{"keys":[]}',
+    },
+    coreClerkWebhookPath: "/internal/webhooks/clerk",
     ...overrides,
   };
+}
+
+const bypassAuthentication: RequestHandler = (_request, response, next) => {
+  response.locals.internalAccessToken = "internal-test-token";
+  next();
+};
+
+const bypassClerkSession: RequestHandler = (_request, _response, next) => {
+  next();
+};
+
+function createTestGateway(config: GatewayConfig) {
+  return createGatewayApp(config, {
+    clerkSessionMiddleware: bypassClerkSession,
+    authenticationMiddleware: bypassAuthentication,
+  });
 }
 
 describe("HiristAI API Gateway", () => {
@@ -75,7 +108,7 @@ describe("HiristAI API Gateway", () => {
   });
 
   it("reports gateway liveness and protected core readiness", async () => {
-    const app = createGatewayApp(gatewayConfig(core.url));
+    const app = createTestGateway(gatewayConfig(core.url));
 
     await request(app).get("/health").expect(200, { status: "ok" });
     await request(app)
@@ -91,7 +124,7 @@ describe("HiristAI API Gateway", () => {
   });
 
   it("rewrites the public prefix and preserves query, body, and allowed headers", async () => {
-    const app = createGatewayApp(gatewayConfig(core.url));
+    const app = createTestGateway(gatewayConfig(core.url));
 
     await request(app)
       .post("/api/v1/candidate/profile?view=summary")
@@ -105,7 +138,7 @@ describe("HiristAI API Gateway", () => {
           path: "/profile",
           query: { view: "summary" },
           body: { name: "Asha" },
-          authorization: "Bearer test-token",
+          authorization: "Bearer internal-test-token",
           customHeader: "1.0.0",
         });
         expect(response.body.requestId).toBeTruthy();
@@ -114,7 +147,7 @@ describe("HiristAI API Gateway", () => {
   });
 
   it("returns a stable error for unknown services and unavailable AI services", async () => {
-    const app = createGatewayApp(gatewayConfig(core.url));
+    const app = createTestGateway(gatewayConfig(core.url));
 
     await request(app)
       .get("/api/v1/unknown/anything")
@@ -131,7 +164,7 @@ describe("HiristAI API Gateway", () => {
   });
 
   it("hides unreachable core upstream details behind a stable error", async () => {
-    const app = createGatewayApp(gatewayConfig("http://127.0.0.1:1"));
+    const app = createTestGateway(gatewayConfig("http://127.0.0.1:1"));
 
     await request(app)
       .get("/api/v1/candidate/profile")
@@ -148,7 +181,7 @@ describe("HiristAI API Gateway", () => {
       response.json({ path: request.path });
     });
     const ai = await start(aiApplication);
-    const app = createGatewayApp(
+    const app = createTestGateway(
       gatewayConfig(core.url, {
         aiServiceUrls: new Map([["resume-ai", ai.url]]),
       }),
@@ -166,7 +199,7 @@ describe("HiristAI API Gateway", () => {
   });
 
   it("applies the configured rate limit without limiting health checks", async () => {
-    const app = createGatewayApp(
+    const app = createTestGateway(
       gatewayConfig(core.url, { rateLimitPerMinute: 1 }),
     );
 

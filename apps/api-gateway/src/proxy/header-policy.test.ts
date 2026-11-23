@@ -3,7 +3,7 @@ import { shouldForwardRequestHeader } from "./header-policy.js";
 
 describe("request header policy", () => {
   it("forwards approved standard and safe custom headers", () => {
-    expect(shouldForwardRequestHeader("authorization")).toBe(true);
+    expect(shouldForwardRequestHeader("authorization")).toBe(false);
     expect(shouldForwardRequestHeader("x-client-version")).toBe(true);
   });
 

@@ -1,0 +1,136 @@
+import { randomUUID } from "node:crypto";
+import {
+  exportJWK,
+  importPKCS8,
+  SignJWT,
+  type JWK,
+} from "jose";
+import type { GatewayConfig } from "../config/gateway-config.js";
+
+type AdditionalJwks = { keys: JWK[] };
+
+export class InternalJwtSigner {
+  private signingKey: Promise<CryptoKey> | undefined;
+
+  public constructor(private readonly config: GatewayConfig["internalJwt"]) {}
+
+  private getSigningKey(): Promise<CryptoKey> {
+    if (!this.signingKey) {
+      this.signingKey = Promise.resolve().then(() => {
+        const pem = Buffer.from(
+          this.config.ed25519PrivateKeyBase64,
+          "base64",
+        ).toString("utf8");
+
+        if (!pem.includes("BEGIN PRIVATE KEY")) {
+          throw new Error(
+            "INTERNAL_JWT_ED25519_PRIVATE_KEY_BASE64 must decode to a PKCS#8 private key.",
+          );
+        }
+
+        return importPKCS8(pem, "EdDSA");
+      });
+    }
+
+    return this.signingKey;
+  }
+
+  public async initialize(): Promise<void> {
+    await this.getSigningKey();
+  }
+
+  public async signUserToken(input: {
+    clerkUserId: string;
+    clerkSessionId: string;
+  }): Promise<string> {
+    return this.sign({
+      subject: input.clerkUserId,
+      sessionId: input.clerkSessionId,
+      scope: ["user:request"],
+    });
+  }
+
+  public async signServiceToken(input: {
+    scope: string[];
+    eventId?: string;
+  }): Promise<string> {
+    return this.sign({
+      subject: "service:hiristai-api-gateway",
+      scope: input.scope,
+      eventId: input.eventId,
+    });
+  }
+
+  public async getJwks(): Promise<AdditionalJwks> {
+    const signingKey = await this.getSigningKey();
+    const activePublicJwk = await exportJWK(signingKey);
+    delete activePublicJwk.d;
+
+    const configuredKeys = this.parseAdditionalPublicJwks();
+    const keys = [
+      {
+        ...activePublicJwk,
+        kid: this.config.activeKeyId,
+        alg: "EdDSA",
+        use: "sig",
+      },
+      ...configuredKeys.filter((key) => key.kid !== this.config.activeKeyId),
+    ];
+
+    return { keys };
+  }
+
+  private async sign(input: {
+    subject: string;
+    scope: string[];
+    sessionId?: string;
+    eventId?: string;
+  }): Promise<string> {
+    const signingKey = await this.getSigningKey();
+    const claims: Record<string, string | string[]> = { scope: input.scope };
+
+    if (input.sessionId) {
+      claims.sid = input.sessionId;
+    }
+
+    if (input.eventId) {
+      claims.event_id = input.eventId;
+    }
+
+    return new SignJWT(claims)
+      .setProtectedHeader({
+        alg: "EdDSA",
+        kid: this.config.activeKeyId,
+        typ: "JWT",
+      })
+      .setIssuer(this.config.issuer)
+      .setAudience(this.config.audience)
+      .setSubject(input.subject)
+      .setIssuedAt()
+      .setExpirationTime(`${this.config.ttlSeconds}s`)
+      .setJti(randomUUID())
+      .sign(signingKey);
+  }
+
+  private parseAdditionalPublicJwks(): JWK[] {
+    let parsed: unknown;
+
+    try {
+      parsed = JSON.parse(this.config.additionalPublicJwks);
+    } catch {
+      throw new Error("INTERNAL_JWT_ADDITIONAL_PUBLIC_JWKS must be valid JSON.");
+    }
+
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !Array.isArray((parsed as AdditionalJwks).keys)
+    ) {
+      throw new Error(
+        "INTERNAL_JWT_ADDITIONAL_PUBLIC_JWKS must be a JWKS object with a keys array.",
+      );
+    }
+
+    return (parsed as AdditionalJwks).keys;
+  }
+}

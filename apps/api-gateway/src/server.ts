@@ -1,14 +1,19 @@
 import type { Server, Socket } from "node:net";
 import { createServer } from "node:http";
+import { InternalJwtSigner } from "./auth/internal-jwt-signer.js";
 import { createGatewayApp } from "./app.js";
 import { loadGatewayConfig, type GatewayConfig } from "./config/gateway-config.js";
 
 const SHUTDOWN_GRACE_MS = 10_000;
 
-export function startGateway(
+export async function startGateway(
     config: GatewayConfig = loadGatewayConfig(),
-): ReturnType<typeof createServer> {
-    const server = createServer(createGatewayApp(config));
+): Promise<ReturnType<typeof createServer>> {
+  const internalJwtSigner = new InternalJwtSigner(config.internalJwt);
+  await internalJwtSigner.initialize();
+  const server = createServer(
+    createGatewayApp(config, { internalJwtSigner }),
+  );
     const sockets = new Set<Socket>();
     let shuttingDown = false;
 
@@ -51,5 +56,5 @@ const launchedDirectly =
     process.argv[1]?.endsWith("server.js");
 
 if (launchedDirectly) {
-    startGateway();
+  void startGateway();
 }

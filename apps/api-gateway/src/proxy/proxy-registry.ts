@@ -111,6 +111,7 @@ export class ProxyRegistry {
             proxyRequest,
             target.target,
             response.locals.requestId as string,
+            response.locals.internalAccessToken as string | undefined,
           );
         },
         proxyRes: (proxyResponse) => {

@@ -2,6 +2,7 @@ import type { Response } from "express";
 
 export type GatewayErrorCode =
   | "AI_SERVICE_UNAVAILABLE"
+  | "AUTHENTICATION_REQUIRED"
   | "CORE_API_UNAVAILABLE"
   | "GATEWAY_CONFIGURATION_ERROR"
   | "METHOD_NOT_ALLOWED"
@@ -9,7 +10,9 @@ export type GatewayErrorCode =
   | "READINESS_UNAUTHORIZED"
   | "ROUTE_NOT_FOUND"
   | "UPSTREAM_TIMEOUT"
-  | "UPSTREAM_UNAVAILABLE";
+  | "UPSTREAM_UNAVAILABLE"
+  | "WEBHOOK_DELIVERY_FAILED"
+  | "WEBHOOK_SIGNATURE_INVALID";
 
 export class GatewayError extends Error {
   public constructor(

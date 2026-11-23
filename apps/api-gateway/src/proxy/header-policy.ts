@@ -1,7 +1,6 @@
 import type { ClientRequest } from "node:http";
 
 const FORWARDED_STANDARD_HEADERS = new Set([
-  "authorization",
   "accept",
   "content-type",
   "user-agent",
@@ -39,6 +38,7 @@ export function applyRequestHeaderPolicy(
   proxyRequest: ClientRequest,
   target: string,
   requestId: string,
+  internalAccessToken?: string,
 ): void {
   for (const header of proxyRequest.getHeaderNames()) {
     if (!shouldForwardRequestHeader(header)) {
@@ -48,6 +48,10 @@ export function applyRequestHeaderPolicy(
 
   proxyRequest.setHeader("host", new URL(target).host);
   proxyRequest.setHeader("x-request-id", requestId);
+
+  if (internalAccessToken) {
+    proxyRequest.setHeader("authorization", `Bearer ${internalAccessToken}`);
+  }
 }
 
 export function applyResponseHeaderPolicy(headers: Record<string, unknown>): void {

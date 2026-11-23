@@ -7,6 +7,12 @@ const requiredEnvironment = {
   CORE_SERVICE_NAMES: "candidate,resumes",
   READINESS_TOKEN: "test-readiness-token",
   CORS_ALLOWED_ORIGINS: "http://localhost:3000",
+  CLERK_SECRET_KEY: "sk_test_placeholder",
+  CLERK_PUBLISHABLE_KEY: "pk_test_placeholder",
+  CLERK_AUTHORIZED_PARTIES: "http://localhost:3000",
+  CLERK_WEBHOOK_SIGNING_SECRET: "whsec_placeholder",
+  INTERNAL_JWT_ACTIVE_KID: "test-key",
+  INTERNAL_JWT_ED25519_PRIVATE_KEY_BASE64: "test-placeholder",
 };
 
 describe("loadGatewayConfig", () => {
