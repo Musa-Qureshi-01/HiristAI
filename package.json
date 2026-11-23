@@ -6,12 +6,24 @@
     "dev": "turbo run dev",
     "lint": "turbo run lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
-    "check-types": "turbo run check-types"
+    "check-types": "turbo run check-types",
+    "gateway:dev": "node --env-file=apps/api-gateway/.env --import tsx apps/api-gateway/src/server.ts",
+    "gateway:test": "vitest run apps/api-gateway/src",
+    "gateway:check-types": "tsc --project apps/api-gateway/tsconfig.json --noEmit"
   },
   "devDependencies": {
+    "@rolldown/binding-win32-x64-msvc": "^1.2.19",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.6",
+    "@types/supertest": "^7.2.1",
+    "pino-pretty": "^13.2.0",
     "prettier": "3.9.6",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
     "turbo": "^2.11.13",
-    "typescript": "7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
   },
   "engines": {
     "node": ">=24"
@@ -25,5 +37,15 @@
   "workspaces": [
     "apps/*",
     "packages/*"
-  ]
+  ],
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "http-proxy-middleware": "^4.2.2",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "rate-limiter-flexible": "^11.5.0",
+    "zod": "^4.6.7"
+  }
 }
