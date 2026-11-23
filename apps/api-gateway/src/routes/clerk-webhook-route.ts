@@ -38,8 +38,16 @@ export function registerClerkWebhookRoute(
           return;
         }
 
+        if (!Buffer.isBuffer(request.body)) {
+          throw new GatewayError(
+            500,
+            "GATEWAY_CONFIGURATION_ERROR",
+            "Webhook payload must be a raw buffer.",
+          );
+        }
+
         await forwarder.forward({
-          rawBody: request.body as Buffer,
+          rawBody: request.body,
           svixId,
           requestId: response.locals.requestId as string,
         });

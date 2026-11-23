@@ -32,6 +32,7 @@ const environmentSchema = z
   .superRefine((value, context) => {
     if (
       value.NODE_ENV !== "development" &&
+      value.NODE_ENV !== "test" &&
       !value.CORS_ALLOWED_ORIGINS?.trim()
     ) {
       context.addIssue({

@@ -1,5 +1,8 @@
 import type { ClientRequest } from "node:http";
 
+// Note: 'authorization' is intentionally excluded from FORWARDED_STANDARD_HEADERS
+// because incoming client credentials (e.g. Clerk tokens) are stripped and replaced
+// with gateway-minted internal JWTs via applyRequestHeaderPolicy().
 const FORWARDED_STANDARD_HEADERS = new Set([
   "accept",
   "content-type",

@@ -24,7 +24,9 @@ export function registerSecurityMiddleware(
   application.use(
     cors({
       origin:
-        config.nodeEnv === "development" ? true : config.corsAllowedOrigins,
+        config.nodeEnv === "development" || config.nodeEnv === "test"
+          ? true
+          : config.corsAllowedOrigins,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
       allowedHeaders: [
         "Authorization",

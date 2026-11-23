@@ -213,4 +213,23 @@ describe("HiristAI API Gateway", () => {
         expect(response.body.error.code).toBe("RATE_LIMITED");
       });
   });
+
+  it("serves internal JWKS public keys without authentication", async () => {
+    const mockSigner = {
+      getJwks: async () => ({ keys: [{ kid: "test-kid", kty: "OKP", crv: "Ed25519" }] }),
+    } as any;
+    const app = createGatewayApp(gatewayConfig(core.url), {
+      clerkSessionMiddleware: bypassClerkSession,
+      authenticationMiddleware: bypassAuthentication,
+      internalJwtSigner: mockSigner,
+    });
+
+    const response = await request(app)
+      .get("/.well-known/hiristai-internal-jwks.json")
+      .expect(200);
+
+    expect(response.headers["cache-control"]).toBe("public, max-age=300");
+    expect(response.body.keys).toHaveLength(1);
+    expect(response.body.keys[0].kid).toBe("test-kid");
+  });
 });

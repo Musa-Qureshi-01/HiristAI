@@ -7,48 +7,49 @@ import { loadGatewayConfig, type GatewayConfig } from "./config/gateway-config.j
 const SHUTDOWN_GRACE_MS = 10_000;
 
 export async function startGateway(
-    config: GatewayConfig = loadGatewayConfig(),
+  config: GatewayConfig = loadGatewayConfig(),
 ): Promise<ReturnType<typeof createServer>> {
   const internalJwtSigner = new InternalJwtSigner(config.internalJwt);
   await internalJwtSigner.initialize();
+
   const server = createServer(
     createGatewayApp(config, { internalJwtSigner }),
   );
-    const sockets = new Set<Socket>();
-    let shuttingDown = false;
+  const sockets = new Set<Socket>();
+  let shuttingDown = false;
 
-    server.on("connection", (socket) => {
-        sockets.add(socket);
-        socket.on("close", () => sockets.delete(socket));
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+
+  const shutdown = (signal: string) => {
+    if (shuttingDown) {
+      return;
+    }
+
+    shuttingDown = true;
+    console.info(`Received ${signal}; draining API Gateway connections.`);
+    const forceCloseTimer = setTimeout(() => {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+    }, SHUTDOWN_GRACE_MS);
+    forceCloseTimer.unref();
+
+    server.close((error) => {
+      clearTimeout(forceCloseTimer);
+      process.exitCode = error ? 1 : 0;
     });
+  };
 
-    const shutdown = (signal: string) => {
-        if (shuttingDown) {
-            return;
-        }
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  server.listen(config.port, () => {
+    console.info(`HiristAI API Gateway listening on port ${config.port}`);
+  });
 
-        shuttingDown = true;
-        console.info(`Received ${signal}; draining API Gateway connections.`);
-        const forceCloseTimer = setTimeout(() => {
-            for (const socket of sockets) {
-                socket.destroy();
-            }
-        }, SHUTDOWN_GRACE_MS);
-        forceCloseTimer.unref();
-
-        server.close((error) => {
-            clearTimeout(forceCloseTimer);
-            process.exitCode = error ? 1 : 0;
-        });
-    };
-
-    process.once("SIGTERM", () => shutdown("SIGTERM"));
-    process.once("SIGINT", () => shutdown("SIGINT"));
-    server.listen(config.port, () => {
-        console.info(`HiristAI API Gateway listening on port ${config.port}`);
-    });
-
-    return server;
+  return server;
 }
 
 const launchedDirectly =

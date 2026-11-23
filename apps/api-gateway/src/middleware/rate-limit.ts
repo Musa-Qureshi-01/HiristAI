@@ -20,10 +20,16 @@ export function createRateLimitMiddleware(
 
     rateLimiter.consume(clientIp).then(
       () => next(),
-      (result: { msBeforeNext?: number }) => {
+      (result: unknown) => {
+        if (result instanceof Error) {
+          next(result);
+          return;
+        }
+
+        const rateLimitResult = result as { msBeforeNext?: number };
         const retryAfter = Math.max(
           1,
-          Math.ceil((result.msBeforeNext ?? 1000) / 1000),
+          Math.ceil((rateLimitResult.msBeforeNext ?? 1000) / 1000),
         );
         response.setHeader("Retry-After", String(retryAfter));
         sendGatewayError(

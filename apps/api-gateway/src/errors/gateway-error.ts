@@ -21,10 +21,15 @@ export class GatewayError extends Error {
     message: string,
   ) {
     super(message);
+    this.name = "GatewayError";
   }
 }
 
 export function sendGatewayError(response: Response, error: GatewayError): void {
+  if (response.headersSent) {
+    return;
+  }
+
   response.status(error.status).json({
     error: {
       code: error.code,
