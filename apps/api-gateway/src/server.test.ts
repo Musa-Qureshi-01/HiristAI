@@ -232,4 +232,35 @@ describe("HiristAI API Gateway", () => {
     expect(response.body.keys).toHaveLength(1);
     expect(response.body.keys[0].kid).toBe("test-kid");
   });
+
+  it("rejects invalid Clerk webhook requests with 400 Bad Request", async () => {
+    const app = createTestGateway(gatewayConfig(core.url));
+
+    const response = await request(app)
+      .post("/webhooks/clerk")
+      .set("Content-Type", "application/json")
+      .send({ type: "user.created" })
+      .expect(400);
+
+    expect(response.body.error.code).toBe("WEBHOOK_SIGNATURE_INVALID");
+  });
+
+  it("rejects unauthenticated API requests with 401 AUTHENTICATION_REQUIRED", async () => {
+    const unauthenticatedClerkSession: RequestHandler = (req, _res, next) => {
+      const authFn = () => ({ isAuthenticated: false, userId: null, sessionId: null });
+      (authFn as any)[Symbol.for("@clerk/express.auth")] = true;
+      (req as any).auth = authFn;
+      next();
+    };
+
+    const app = createGatewayApp(gatewayConfig(core.url), {
+      clerkSessionMiddleware: unauthenticatedClerkSession,
+    });
+
+    const response = await request(app)
+      .get("/api/v1/candidate/profile")
+      .expect(401);
+
+    expect(response.body.error.code).toBe("AUTHENTICATION_REQUIRED");
+  });
 });

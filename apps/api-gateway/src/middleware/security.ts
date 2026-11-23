@@ -1,7 +1,8 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Express } from "express";
 import cors from "cors";
 import helmet from "helmet";
-import pinoHttp from "pino-http";
+import { pinoHttp } from "pino-http";
 import type { Logger } from "pino";
 import type { GatewayConfig } from "../config/gateway-config.js";
 
@@ -15,7 +16,7 @@ export function registerSecurityMiddleware(
   application.use(
     pinoHttp({
       logger,
-      customProps: (_request, response) => ({
+      customProps: (_request: IncomingMessage, response: ServerResponse) => ({
         requestId: response.getHeader("x-request-id"),
       }),
     }),
@@ -28,6 +29,7 @@ export function registerSecurityMiddleware(
           ? true
           : config.corsAllowedOrigins,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+      credentials: true,
       allowedHeaders: [
         "Authorization",
         "Accept",

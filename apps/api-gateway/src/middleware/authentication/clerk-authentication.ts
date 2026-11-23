@@ -23,21 +23,21 @@ export function createRequireClerkSessionMiddleware(
       return;
     }
 
-    const auth = getAuth(request, { acceptsToken: "session_token" });
-
-    if (!auth.isAuthenticated || !auth.userId || !auth.sessionId) {
-      sendGatewayError(
-        response,
-        new GatewayError(
-          401,
-          "AUTHENTICATION_REQUIRED",
-          "A valid Clerk session is required.",
-        ),
-      );
-      return;
-    }
-
     try {
+      const auth = getAuth(request, { acceptsToken: "session_token" });
+
+      if (!auth.isAuthenticated || !auth.userId || !auth.sessionId) {
+        sendGatewayError(
+          response,
+          new GatewayError(
+            401,
+            "AUTHENTICATION_REQUIRED",
+            "A valid Clerk session is required.",
+          ),
+        );
+        return;
+      }
+
       response.locals.internalAccessToken = await signer.signUserToken({
         clerkUserId: auth.userId,
         clerkSessionId: auth.sessionId,

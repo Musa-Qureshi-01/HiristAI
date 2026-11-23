@@ -58,19 +58,17 @@ export function registerClerkWebhookRoute(
           return;
         }
 
-        if (error instanceof Error && error.message.includes("signature")) {
-          sendGatewayError(
-            response,
-            new GatewayError(
-              400,
-              "WEBHOOK_SIGNATURE_INVALID",
-              "The Clerk webhook signature is invalid.",
-            ),
-          );
-          return;
-        }
-
-        next(error);
+        // Any verification error from Svix / Clerk webhook verification is a 400 Bad Request
+        sendGatewayError(
+          response,
+          new GatewayError(
+            400,
+            "WEBHOOK_SIGNATURE_INVALID",
+            error instanceof Error
+              ? `Clerk webhook verification failed: ${error.message}`
+              : "The Clerk webhook signature is invalid.",
+          ),
+        );
       }
     },
   );
