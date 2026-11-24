@@ -1,6 +1,8 @@
 # HiristAI – Autonomous Job Hunting Platform
 
-> **Apply smarter, not harder.** HiristAI automates the entire job search pipeline — from discovering relevant listings and tailoring your resume, to submitting applications and tracking outcomes — so candidates can focus on interview prep, not form-filling.
+> HiristAI helps candidates discover relevant openings, approve tailored resumes, prepare supported forms, and track what they submitted. The candidate makes the final Submit click.
+>
+> Start low-level design and coding tasks with the [private beta PRD](docs/prd.md). It identifies the implemented foundation, module requirements, acceptance criteria, and open product decisions.
 
 ---
 
@@ -19,17 +21,19 @@
 
 ## Overview
 
-HiristAI is a production-grade SaaS platform that acts as an autonomous job-hunting agent for candidates. Key capabilities include:
+The India-first private beta targets up to 100 active users. Planned capabilities include:
 
-- **AI-Powered Job Discovery** — Continuously scrapes and indexes job listings from major boards (LinkedIn, Indeed, Wellfound, etc.) using intelligent keyword expansion and semantic matching.
-- **Automated Applications** — Browser automation fills out and submits job applications on behalf of the user using a live-action Playwright engine.
+- **Job Discovery** — Scheduled scans of permitted company career pages produce traceable openings for personalized matching. Supplemental sources require explicit access and confidence policies.
+- **Application Preparation** — A Chrome extension fills supported forms from approved facts and documents, then stops for the candidate's review and submission.
 - **Resume Tailoring** — LLM-driven resume customisation per job description to maximise ATS pass-through rates.
 - **Application Tracking** — Unified dashboard showing every job discovered, applied to, and the current status (applied → screening → interview → offer).
-- **Smart Scheduling** — Scheduled workers keep the pipeline running 24/7 with configurable cadence and daily digests.
+- **Scheduled Checks** — Workers check permitted sources twice per weekday and once per weekend day, subject to provider limits.
 
 ---
 
 ## Architecture
+
+The approved beta uses a modular monolith behind the API Gateway. The layout, stack, and setup sketches below reflect earlier planning. For current boundaries and implementation status, use the [architecture](docs/architecture.md), [development plan](docs/development-plan.md), and [PRD](docs/prd.md).
 
 The platform is a **polyglot monorepo** managed with [Turborepo](https://turbo.build) (TypeScript layer) and [uv workspaces](https://docs.astral.sh/uv/concepts/workspaces/) (Python layer).
 
@@ -180,13 +184,12 @@ Run `make help` to see all targets with descriptions.
 
 | Document | Location |
 |---|---|
-| Architecture Overview | [docs/architecture/overview.md](docs/architecture/overview.md) |
-| Architecture Decision Records | [docs/architecture/adr/](docs/architecture/adr/) |
-| API Reference | [docs/api/](docs/api/) (or run `make dev-api` → `localhost:8000/docs`) |
+| Product requirements and LLD handoff | [Private beta PRD](docs/prd.md) |
+| Architecture and module boundaries | [Architecture](docs/architecture.md) |
+| Delivery sequence and decision log | [Development plan](docs/development-plan.md) |
+| Gateway contract | [API reference](docs/api.md) |
 | Frontend Guide | [apps/web/README.md](apps/web/README.md) |
-| Browser Automation | [apps/browser-automation/README.md](apps/browser-automation/README.md) |
-| Infrastructure | [infrastructure/README.md](infrastructure/README.md) |
-| Deployment | [docs/deployment.md](docs/deployment.md) |
+| Implementation context | [Project context](docs/context.md) |
 
 ---
 

@@ -2,6 +2,8 @@
 
 > **Last updated:** 2026-11-24  
 > **Purpose:** Single source of truth for every AI agent, contributor, or founder touching this codebase. Read this file first before writing any code.
+>
+> Use the [private beta PRD](prd.md) for product scope, acceptance criteria, open decisions, and the first LLD task. The [architecture](architecture.md) and [development plan](development-plan.md) record the agreed design and delivery order.
 
 ---
 
@@ -58,11 +60,11 @@
 
 ### Core Capabilities
 
-1. **AI-Powered Job Discovery** — Scrapes and indexes listings from career pages (LinkedIn, Indeed, Wellfound, etc.) using intelligent keyword expansion and semantic matching.
+1. **Job Discovery** — Checks permitted company career pages and approved supplemental sources, then normalizes openings for matching.
 2. **Automated Application Preparation** — Chrome extension + browser automation prepares job application forms on behalf of the user.
 3. **Resume Tailoring** — LLM-driven resume customization per job description to maximize ATS pass-through rates.
 4. **Application Tracking** — Unified dashboard: discovered → applied → screening → interview → offer.
-5. **Smart Scheduling** — Workers run the pipeline 24/7 with configurable cadence and daily digests.
+5. **Scheduled Checks** — Workers check approved sources twice per weekday and once per weekend day within provider limits.
 
 ---
 
