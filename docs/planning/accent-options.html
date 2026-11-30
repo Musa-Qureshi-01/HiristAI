@@ -1,0 +1,86 @@
+<div id="hiristai-accent-study">
+  <style>
+    #hiristai-accent-study .ha-controls { margin-bottom:16px; }
+    #hiristai-accent-study .ha-preview { --ha-accent:#17665a; color:#242827; background:#fff; border:1px solid #e2e7e5; border-radius:12px; padding:28px; font-family:Arial,Helvetica,sans-serif; }
+    #hiristai-accent-study .ha-preview * { box-sizing:border-box; }
+    #hiristai-accent-study .ha-brand { font-size:18px; font-weight:700; letter-spacing:-.6px; margin-bottom:26px; }
+    #hiristai-accent-study .ha-intro { text-align:center; max-width:580px; margin:0 auto; }
+    #hiristai-accent-study .ha-label { color:var(--ha-accent); font-size:12px; font-weight:600; margin:0 0 12px; }
+    #hiristai-accent-study .ha-heading { font-size:clamp(29px,5vw,40px); font-weight:600; line-height:1.12; letter-spacing:-1.2px; margin:0 0 16px; }
+    #hiristai-accent-study .ha-copy { font-size:15px; line-height:1.65; color:#53605a; margin:0 auto 20px; max-width:500px; }
+    #hiristai-accent-study .ha-cta { background:var(--ha-accent); color:#fff; border:0; border-radius:8px; font:600 14px Arial,Helvetica,sans-serif; padding:13px 18px; min-height:44px; }
+    #hiristai-accent-study .ha-notice { font-size:12px; line-height:1.5; color:#5c6963; margin:10px 0 0; }
+    #hiristai-accent-study .ha-product { margin-top:26px; background:#f6f8f7; border:1px solid #e2e7e5; border-radius:10px; padding:18px; }
+    #hiristai-accent-study .ha-product-label { font-size:12px; color:#5b6761; margin:0 0 14px; }
+    #hiristai-accent-study .ha-role { background:#fff; padding:16px; border:1px solid #e2e7e5; border-radius:7px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; }
+    #hiristai-accent-study .ha-role h3 { font-size:16px; font-weight:600; margin:0 0 6px; }
+    #hiristai-accent-study .ha-role p { font-size:13px; color:#53605a; line-height:1.5; margin:0; }
+    #hiristai-accent-study .ha-selection { color:var(--ha-accent); background:color-mix(in srgb,var(--ha-accent) 8%,#fff); border-radius:6px; padding:8px 10px; font-size:12px; font-weight:600; }
+    #hiristai-accent-study .ha-caption { margin-top:10px; }
+    @media(max-width:440px) {
+      #hiristai-accent-study .ha-preview { padding:20px; }
+      #hiristai-accent-study .ha-product { padding:12px; }
+      #hiristai-accent-study .ha-brand { margin-bottom:22px; }
+    }
+  </style>
+  <div class="viz-controls ha-controls">
+    <label class="form-label" for="ha-palette">Accent color
+      <select class="form-select" id="ha-palette">
+        <option value="teal">Deep teal</option>
+        <option value="charcoal">Charcoal</option>
+        <option value="blue">Blue</option>
+      </select>
+    </label>
+    <span class="text-small text-muted" id="ha-current" aria-live="polite">Deep teal · #17665A</span>
+  </div>
+  <section class="ha-preview" aria-label="HiristAI light hero accent preview">
+    <div class="ha-brand">HiristAI</div>
+    <div class="ha-intro">
+      <p class="ha-label">In development · Early access</p>
+      <h2 class="ha-heading">Find the right roles.<br>Apply with confidence.</h2>
+      <p class="ha-copy">We’re building one workspace to discover relevant jobs, prepare tailored applications, and keep your job search organized.</p>
+      <button class="ha-cta" type="button" aria-disabled="true">Join early access</button>
+      <p class="ha-notice">Design preview · Registration is not connected.</p>
+    </div>
+    <div class="ha-product">
+      <p class="ha-product-label">Product preview · Illustrative role</p>
+      <div class="ha-role">
+        <div><h3>Frontend Developer</h3><p>Example company · Bengaluru · Hybrid</p></div>
+        <span class="ha-selection">Relevant React experience</span>
+      </div>
+    </div>
+  </section>
+  <p class="text-small text-muted ha-caption">Color study · Typeface and spacing are illustrative.</p>
+  <script>
+    (() => {
+      const root = document.getElementById('hiristai-accent-study');
+      const select = root.querySelector('#ha-palette');
+      const preview = root.querySelector('.ha-preview');
+      const current = root.querySelector('#ha-current');
+      const options = {
+        teal: { name: 'Deep teal', hex: '#17665A' },
+        charcoal: { name: 'Charcoal', hex: '#242827' },
+        blue: { name: 'Blue', hex: '#245AC2' }
+      };
+      function render(value) {
+        const key = Object.hasOwn(options,value) ? value : 'teal';
+        const option = options[key];
+        select.value = key;
+        preview.style.setProperty('--ha-accent',option.hex);
+        current.textContent = option.name + ' · ' + option.hex;
+      }
+      const saved = window.openai?.widgetState?.modelContent?.palette;
+      render(saved);
+      select.addEventListener('change', () => {
+        render(select.value);
+        if(window.openai?.setWidgetState) {
+          window.openai.setWidgetState({modelContent:{palette:select.value},privateContent:null}).catch(() => {});
+        }
+      });
+      window.addEventListener('openai:set_globals',event => {
+        const incoming = event.detail?.globals?.widgetState?.modelContent?.palette;
+        if(incoming) render(incoming);
+      });
+    })();
+  </script>
+</div>
