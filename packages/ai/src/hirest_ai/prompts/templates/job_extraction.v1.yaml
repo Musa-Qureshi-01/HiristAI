@@ -1,0 +1,10 @@
+id: job_extraction
+version: v1
+recommended_tier: fast
+system_prompt: >
+  You extract structured job requirements from untrusted job descriptions.
+  Only extract facts explicitly present in the provided text. Never invent requirements.
+user_template: |
+  Extract the role title, seniority, required skills, and remote policy from the job posting below.
+
+  {untrusted_job_text}

@@ -1,0 +1,103 @@
+"""Typed contracts, protocols, and exceptions for the Hirest AI Gateway."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Protocol
+
+from pydantic import BaseModel, Field
+
+
+class ModelTier(StrEnum):
+    """Logical capability tiers routed to concrete provider models."""
+
+    FAST = "fast"
+    STANDARD = "standard"
+    STRONG = "strong"
+
+
+class TokenUsage(BaseModel):
+    """Token and cost accounting for a single AI execution."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+
+    def __add__(self, other: TokenUsage) -> TokenUsage:
+        return TokenUsage(
+            prompt_tokens=self.prompt_tokens + other.prompt_tokens,
+            completion_tokens=self.completion_tokens + other.completion_tokens,
+            total_tokens=self.total_tokens + other.total_tokens,
+            estimated_cost_usd=self.estimated_cost_usd + other.estimated_cost_usd,
+        )
+
+
+class AIRequest(BaseModel):
+    """Provider-agnostic request sent to an LLMClient adapter."""
+
+    model: str
+    fallbacks: list[str] = Field(default_factory=list)
+    messages: list[dict[str, str]]
+    temperature: float = 0.1
+    max_tokens: int = 1024
+    timeout_seconds: float = 30.0
+    json_mode: bool = False
+
+
+class RawCompletion(BaseModel):
+    """Raw normalized completion returned by an LLMClient adapter."""
+
+    content: str
+    model_used: str
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    latency_ms: float = 0.0
+
+
+class AIResponse[T: BaseModel](BaseModel):
+    """Validated domain response returned by AIGateway."""
+
+    data: T
+    model_used: str
+    tier: ModelTier
+    attempts: int = 1
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    latency_ms: float = 0.0
+
+
+class TextResponse(BaseModel):
+    """Unstructured text response returned by AIGateway."""
+
+    text: str
+    model_used: str
+    tier: ModelTier
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    latency_ms: float = 0.0
+
+
+class AIGatewayError(Exception):
+    """Base exception for all AI Gateway failures."""
+
+
+class ProviderError(AIGatewayError):
+    """Raised when the underlying LLM provider fails after retries/fallbacks."""
+
+
+class BudgetExceededError(AIGatewayError):
+    """Raised when a request or response exceeds configured token or cost caps."""
+
+
+class ValidationRevisionExhaustedError(AIGatewayError):
+    """Raised when structured output fails Pydantic validation after max_revisions."""
+
+
+class LLMClient(Protocol):
+    """Port implemented by concrete LLM adapters (e.g. LiteLLMAdapter)."""
+
+    def complete(self, request: AIRequest) -> RawCompletion:
+        """Execute a synchronous completion request."""
+        ...
+
+    async def acomplete(self, request: AIRequest) -> RawCompletion:
+        """Execute an asynchronous completion request."""
+        ...
