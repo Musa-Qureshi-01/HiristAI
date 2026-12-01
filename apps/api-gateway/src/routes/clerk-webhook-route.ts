@@ -19,10 +19,16 @@ export function registerClerkWebhookRoute(
     "/webhooks/clerk",
     express.raw({ type: "application/json" }),
     async (request, response, next) => {
+      let event: Awaited<ReturnType<typeof verifyWebhook>>;
       try {
-        const event = await verifyWebhook(request, {
+        event = await verifyWebhook(request, {
           signingSecret: config.clerk.webhookSigningSecret,
         });
+      } catch {
+        sendGatewayError(response, new GatewayError(400, "WEBHOOK_SIGNATURE_INVALID", "The Clerk webhook signature is invalid."));
+        return;
+      }
+      try {
         const svixId = request.header("svix-id");
 
         if (!svixId) {
@@ -58,17 +64,7 @@ export function registerClerkWebhookRoute(
           return;
         }
 
-        // Any verification error from Svix / Clerk webhook verification is a 400 Bad Request
-        sendGatewayError(
-          response,
-          new GatewayError(
-            400,
-            "WEBHOOK_SIGNATURE_INVALID",
-            error instanceof Error
-              ? `Clerk webhook verification failed: ${error.message}`
-              : "The Clerk webhook signature is invalid.",
-          ),
-        );
+        next(error);
       }
     },
   );

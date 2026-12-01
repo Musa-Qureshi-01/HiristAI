@@ -1,0 +1,12 @@
+{
+    "name": "@repo/api",
+    "private": true,
+    "scripts": {
+        "dev": "uv run --locked uvicorn src.main:app --host 127.0.0.1 --port 4001 --reload --loop asyncio:SelectorEventLoop"
+    },
+    "dependencies": {
+        "@aws-sdk/client-s3": "^3.1182.0",
+        "@aws-sdk/s3-request-presigner": "^3.1182.0",
+        "dotenv": "^16.0.3"
+    }
+}

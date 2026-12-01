@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createPublicKey, randomUUID } from "node:crypto";
 import {
-  exportJWK,
   importPKCS8,
   SignJWT,
   type JWK,
@@ -37,6 +36,7 @@ export class InternalJwtSigner {
 
   public async initialize(): Promise<void> {
     await this.getSigningKey();
+    await this.getJwks();
   }
 
   public async signUserToken(input: {
@@ -62,9 +62,8 @@ export class InternalJwtSigner {
   }
 
   public async getJwks(): Promise<AdditionalJwks> {
-    const signingKey = await this.getSigningKey();
-    const activePublicJwk = await exportJWK(signingKey);
-    delete activePublicJwk.d;
+    const pem = Buffer.from(this.config.ed25519PrivateKeyBase64, "base64");
+    const activePublicJwk = createPublicKey(pem).export({ format: "jwk" });
 
     const configuredKeys = this.parseAdditionalPublicJwks();
     const keys = [
@@ -131,6 +130,14 @@ export class InternalJwtSigner {
       );
     }
 
-    return (parsed as AdditionalJwks).keys;
+    const keys = (parsed as AdditionalJwks).keys;
+    const seen = new Set([this.config.activeKeyId]);
+    for (const key of keys) {
+      if (!key || typeof key !== "object" || key.kty !== "OKP" || key.crv !== "Ed25519" || typeof key.x !== "string" || typeof key.kid !== "string" || !key.kid || "d" in key || seen.has(key.kid) || (key.alg !== undefined && key.alg !== "EdDSA") || (key.use !== undefined && key.use !== "sig")) {
+        throw new Error("Additional JWKS keys must be unique public Ed25519 signing keys.");
+      }
+      seen.add(key.kid);
+    }
+    return keys.map(({ kty, crv, x, kid }) => ({ kty, crv, x, kid, alg: "EdDSA", use: "sig" }));
   }
 }

@@ -33,13 +33,16 @@ const environmentSchema = z
     if (
       value.NODE_ENV !== "development" &&
       value.NODE_ENV !== "test" &&
-      !value.CORS_ALLOWED_ORIGINS?.trim()
+      !value.CORS_ALLOWED_ORIGINS?.split(",").some((origin) => origin.trim())
     ) {
       context.addIssue({
         code: "custom",
         path: ["CORS_ALLOWED_ORIGINS"],
         message: "CORS_ALLOWED_ORIGINS is required outside development.",
       });
+    }
+    if (!value.CLERK_AUTHORIZED_PARTIES.split(",").some((party) => party.trim())) {
+      context.addIssue({ code: "custom", path: ["CLERK_AUTHORIZED_PARTIES"], message: "At least one authorized party is required." });
     }
   });
 

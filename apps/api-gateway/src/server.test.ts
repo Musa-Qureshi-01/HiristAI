@@ -1,8 +1,10 @@
 import { createServer, type Server } from "node:http";
+import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createLocalJWKSet, jwtVerify, SignJWT } from "jose";
 import express from "express";
 import type { RequestHandler } from "express";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGatewayApp } from "./app.js";
 import type { GatewayConfig } from "./config/gateway-config.js";
 
@@ -146,6 +148,38 @@ describe("HiristAI API Gateway", () => {
       });
   });
 
+  it("forwards the browser's résumé bytes and upload headers to Core", async () => {
+    const receiver = express();
+    const file = Buffer.alloc(256 * 1024, 0x80);
+    const filename = encodeURIComponent("My résumé.pdf");
+    const uploadId = "6b7df422-37fb-4d2d-ba41-aa06db3e1788";
+    receiver.post("/profile/resume", express.raw({ type: "application/pdf", limit: "5mb" }), (req, res) => {
+      res.json({
+        intact: Buffer.isBuffer(req.body) && req.body.equals(file),
+        uploadId: req.header("x-upload-id"),
+        filename: req.header("x-file-name"),
+        previous: req.header("x-previous-resume"),
+      });
+    });
+    const upstream = await start(receiver);
+    try {
+      const gateway = createTestGateway(gatewayConfig(upstream.url, {coreServiceNames: new Set(["users"])}));
+      const route = "/api/v1/users/profile/resume";
+      const preflight = await request(gateway).options(route)
+        .set("Origin", "http://localhost:3000")
+        .set("Access-Control-Request-Method", "POST")
+        .set("Access-Control-Request-Headers", "authorization,content-type,x-upload-id,x-file-name,x-previous-resume")
+        .expect(204);
+      const allowed = preflight.headers["access-control-allow-headers"].toLowerCase().split(/,\s*/);
+      expect(allowed).toEqual(expect.arrayContaining(["authorization","content-type","x-upload-id","x-file-name","x-previous-resume"]));
+      await request(gateway).post(route).type("application/pdf")
+        .set("X-Upload-Id", uploadId).set("X-File-Name", filename).set("X-Previous-Resume", "previous")
+        .send(file).expect(200, {intact: true, uploadId, filename, previous: "previous"});
+    } finally {
+      await stop(upstream.server);
+    }
+  });
+
   it("returns a stable error for unknown services and unavailable AI services", async () => {
     const app = createTestGateway(gatewayConfig(core.url));
 
@@ -243,6 +277,48 @@ describe("HiristAI API Gateway", () => {
       .expect(400);
 
     expect(response.body.error.code).toBe("WEBHOOK_SIGNATURE_INVALID");
+  });
+
+  it("authenticates a signed session using the Clerk SDK and forwards a verifiable user identity", async () => {
+    const clerkKeys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const config = gatewayConfig(core.url);
+    const host = "profile-fixture.clerk.accounts.dev";
+    config.clerk.publishableKey = "pk_test_" + Buffer.from(host + "$").toString("base64");
+    config.internalJwt.ed25519PrivateKeyBase64 = Buffer.from(generateKeyPairSync("ed25519").privateKey.export({format: "pem", type: "pkcs8"})).toString("base64");
+    vi.stubEnv("CLERK_JWT_KEY", clerkKeys.publicKey.export({format: "pem", type: "spki"}).toString());
+    try {
+      const app = createGatewayApp(config);
+      // Clerk's current SDK distinguishes session tokens from template tokens by header category.
+      const session = (azp: string) => new SignJWT({ sid: "sess_fixture", azp, v: 2, sts: "active" })
+        .setProtectedHeader({alg: "RS256", kid: "fixture", typ: "JWT", cat: "cl_B7d4PD111AAA"}).setIssuer("https://" + host)
+        .setIssuedAt().setExpirationTime("1m").setSubject("user_fixture");
+      const result = await request(app).get("/api/v1/candidate/profile")
+        .auth(await session("http://localhost:3000").sign(clerkKeys.privateKey), {type: "bearer"}).expect(200);
+      const keys = await request(app).get("/.well-known/hiristai-internal-jwks.json").expect(200);
+      const verified = await jwtVerify(result.body.authorization.slice(7), createLocalJWKSet(keys.body), {
+        issuer: config.internalJwt.issuer, audience: config.internalJwt.audience, algorithms: ["EdDSA"],
+      });
+      expect(verified.payload).toMatchObject({sub: "user_fixture", sid: "sess_fixture", scope: ["user:request"]});
+      await request(app).get("/api/v1/candidate/profile")
+        .auth(await session("https://other.example").sign(clerkKeys.privateKey), {type: "bearer"}).expect(401);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("accepts a correctly signed Clerk delivery and detects a changed payload", async () => {
+    const config = gatewayConfig(core.url);
+    const secret = randomBytes(32);
+    config.clerk.webhookSigningSecret = "whsec_" + secret.toString("base64");
+    config.internalJwt.ed25519PrivateKeyBase64 = Buffer.from(generateKeyPairSync("ed25519").privateKey.export({format: "pem", type: "pkcs8"})).toString("base64");
+    const app = createTestGateway(config);
+    const raw = JSON.stringify({type: "user.created", data: {id: "user_fixture"}}, null, 2);
+    const id = "msg_fixture";
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const signature = createHmac("sha256", secret).update([id, timestamp, raw].join(".")).digest("base64");
+    const headers = {"svix-id": id, "svix-timestamp": timestamp, "svix-signature": "v1," + signature};
+    await request(app).post("/webhooks/clerk").set(headers).type("json").send(raw).expect(200);
+    await request(app).post("/webhooks/clerk").set(headers).type("json").send(raw + " ").expect(400);
   });
 
   it("rejects unauthenticated API requests with 401 AUTHENTICATION_REQUIRED", async () => {

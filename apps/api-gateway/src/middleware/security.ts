@@ -16,6 +16,10 @@ export function registerSecurityMiddleware(
   application.use(
     pinoHttp({
       logger,
+      serializers: {
+        req: (req) => ({ id: req.id, method: req.method, path: req.url?.split("?")[0] }),
+        res: (res) => ({ statusCode: res.statusCode }),
+      },
       customProps: (_request: IncomingMessage, response: ServerResponse) => ({
         requestId: response.getHeader("x-request-id"),
       }),
@@ -36,6 +40,9 @@ export function registerSecurityMiddleware(
         "Content-Type",
         "User-Agent",
         "X-Request-Id",
+        "X-Upload-Id",
+        "X-File-Name",
+        "X-Previous-Resume",
       ],
       exposedHeaders: ["X-Request-Id"],
       maxAge: 600,

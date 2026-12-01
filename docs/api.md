@@ -1,5 +1,15 @@
 # API Gateway Contract
 
+## Authentication implementation status
+
+The gateway uses Clerk session authentication on versioned service routes and issues a short-lived Ed25519-signed internal JWT. The verified Clerk user ID is the JWT subject and the Core user key. The gateway replaces the client Authorization header with the internal bearer token. The Core backend must independently verify the signature, allowed algorithm, issuer, audience, expiry, required claims and appropriate scope before authorizing each action.
+
+The gateway exposes public signing keys at `/.well-known/hiristai-internal-jwks.json`. Publish a new public key before switching the active signing key, and retain the old public key until previously issued tokens and verifier caches have expired. Configure private keys through deployment secrets, never in source control. Treat the configured JWKS endpoint and transport as trust anchors; the Core must not accept a client-supplied key URL.
+
+The public `POST /webhooks/clerk` verifies Clerk's signature over the raw body. It forwards supported events to the private FastAPI receiver with a scoped service token bound to the delivery ID. Core commits each user's identity update before acknowledging delivery. It preserves job preferences, ignores older updates and retains a deletion marker to prevent delayed events from restoring a user. A candidate may save preferences while the initial Clerk webhook is in transit. Gateway rate limiting is in memory.
+
+The FastAPI user management module owns candidate records, profile setup and résumé replacement. See the [candidate setup and verification guide](../apps/api/src/modules/user/README.md) for configuration, endpoints, local startup and live acceptance checks.
+
 The API Gateway is the only public backend entry point for HiristAI. It is an Express reverse proxy located in `apps/api-gateway`. It forwards requests to internal HTTP services without exposing their addresses to clients.
 
 ## Implementation structure
@@ -32,7 +42,7 @@ Proxy middleware is created once per configured service and reused for subsequen
 6. Strip the public service prefix while streaming the suffix path, query string, request body, and safe headers unchanged.
 7. Convert gateway-owned unknown-route, method, rate-limit, unavailable-service, and timeout conditions to one error format.
 8. Test proxy behavior against temporary local core and AI upstreams.
-9. Keep authentication, database access, domain logic, and actual module implementations out of the gateway.
+9. Authenticate public requests in the gateway. Keep database access and feature logic in Core.
 
 ## Decisions and assumptions
 
@@ -101,7 +111,7 @@ Gateway failures use one JSON envelope:
 ## Local commands
 
 ```bash
-Copy-Item apps/api-gateway/.env.example apps/api-gateway/.env
+if (!(Test-Path apps/api-gateway/.env)) { Copy-Item apps/api-gateway/.env.example apps/api-gateway/.env }
 npm run gateway:dev
 npm run gateway:test
 npm run gateway:check-types

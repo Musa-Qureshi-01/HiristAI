@@ -38,15 +38,11 @@ export function SiteHeader() {
           ))}
         </nav>
         <div className="hidden items-center gap-2 md:flex">
-          <Button
-            variant="ghost"
-            disabled
-            title="Login will be available at launch"
-          >
-            Log in
+          <Button variant="ghost" asChild>
+            <a href="/auth/login">Log in</a>
           </Button>
-          <Button disabled title="Sign up will be available at launch">
-            Sign up
+          <Button asChild>
+            <a href="/auth/signup">Sign up</a>
           </Button>
         </div>
         <Sheet>
@@ -73,20 +69,13 @@ export function SiteHeader() {
                 </SheetClose>
               ))}
               <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border pt-6">
-                <Button
-                  variant="outline"
-                  disabled
-                  title="Login will be available at launch"
-                >
-                  Log in
+                <Button variant="outline" asChild>
+                  <a href="/auth/login">Log in</a>
                 </Button>
-                <Button disabled title="Sign up will be available at launch">
-                  Sign up
+                <Button asChild>
+                  <a href="/auth/signup">Sign up</a>
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Login and sign up will be available at launch.
-              </p>
             </nav>
           </SheetContent>
         </Sheet>
