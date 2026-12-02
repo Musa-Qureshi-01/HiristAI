@@ -1,0 +1,7 @@
+celery[redis]>=5.4.0
+redis>=5.0.0
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+python-dotenv>=1.0.1
+boto3>=1.36.0
+pypdf>=5.0.0
