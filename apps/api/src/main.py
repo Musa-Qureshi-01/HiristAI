@@ -1,5 +1,8 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from http import HTTPStatus
+from threading import Lock
 from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -7,14 +10,17 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from hiristai_database.engine import application_engine, make_sessions
+from hiristai_database.readiness import DatabaseProbe
 from jwt import PyJWKClient
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from .modules.user.config import database_url, required, service_url
 from .modules.user.routes import router
+
+READINESS_DEADLINE = 4
 
 
 @asynccontextmanager
@@ -25,16 +31,25 @@ async def lifespan(app: FastAPI):
     app.state.audience = required("INTERNAL_JWT_AUDIENCE")
     app.state.bucket = None
     app.state.storage = None
-    engine = create_async_engine(
-        database_url(), pool_pre_ping=True, hide_parameters=True
+    app.state.storage_lock = Lock()
+    url = database_url()
+    probe = DatabaseProbe(url)
+    engine = application_engine(url)
+    executor = ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="database-readiness"
     )
-    app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
+    app.state.sessions = make_sessions(engine)
+    app.state.readiness = probe
+    app.state.readiness_executor = executor
+    app.state.readiness_job = None
     try:
         yield
     finally:
-        await engine.dispose()
+        executor.shutdown(wait=False, cancel_futures=True)
+        await run_in_threadpool(probe.close)
+        await run_in_threadpool(engine.dispose)
         if app.state.storage is not None:
-            app.state.storage.close()
+            await run_in_threadpool(app.state.storage.close)
 
 
 app = FastAPI(title="HiristAI Core", lifespan=lifespan)
@@ -93,7 +108,20 @@ async def private_response(request: Request, call_next):
 
 
 @app.get("/health")
-async def health(request: Request):
-    async with request.app.state.sessions() as db:
-        await db.execute(text("SELECT 1"))
+async def health():
     return {"status": "ok"}
+
+
+@app.get("/ready")
+async def ready(request: Request):
+    state = request.app.state
+    if state.readiness_job is None or state.readiness_job.done():
+        # Keep the worker's future until the connection closes, even if the client times out.
+        state.readiness_job = state.readiness_executor.submit(state.readiness.check)
+        result = asyncio.wrap_future(state.readiness_job)
+        done, _ = await asyncio.wait({result}, timeout=READINESS_DEADLINE)
+        if done and result.result():
+            return {"status": "ok"}
+    raise HTTPException(
+        503, "The database is unavailable or its schema is out of date."
+    )

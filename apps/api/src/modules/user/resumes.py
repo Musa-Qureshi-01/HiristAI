@@ -1,14 +1,14 @@
 import io
+import os
 from pathlib import PurePath
 from zipfile import ZipFile
 
-import boto3
-from botocore.config import Config
 from defusedxml import ElementTree as ET
 from fastapi import HTTPException, Request
+from hiristai_database.storage import create_storage_client
 from pypdf import PdfReader
 
-from .config import required, service_url
+from .config import required
 
 LIMIT = 5 * 1024 * 1024
 PDF = "application/pdf"
@@ -18,33 +18,22 @@ STRICT_DOCUMENT = "http://purl.oclc.org/ooxml/wordprocessingml/main"
 
 
 def storage_client():
-    return boto3.client(
-        "s3",
-        endpoint_url=service_url("AWS_ENDPOINT_URL_S3"),
-        region_name=required("AWS_REGION"),
-        aws_access_key_id=required("AWS_ACCESS_KEY_ID"),
-        aws_secret_access_key=required("AWS_SECRET_ACCESS_KEY"),
-        config=Config(
-            signature_version="s3v4",
-            s3={"addressing_style": "path"},
-            connect_timeout=3,
-            read_timeout=10,
-            retries={"total_max_attempts": 2},
-        ),
-    )
+    return create_storage_client(os.environ)
 
 
 def resume_storage(request: Request):
-    if request.app.state.storage is None:
-        try:
-            bucket = required("RESUME_BUCKET")
-            client = storage_client()
-        except RuntimeError:
-            raise HTTPException(
-                503, "Résumé uploads are unavailable while storage is being configured."
-            ) from None
-        request.app.state.bucket = bucket
-        request.app.state.storage = client
+    with request.app.state.storage_lock:
+        if request.app.state.storage is None:
+            try:
+                bucket = required("RESUME_BUCKET")
+                client = storage_client()
+            except RuntimeError:
+                raise HTTPException(
+                    503,
+                    "Résumé uploads are unavailable while storage is being configured.",
+                ) from None
+            request.app.state.bucket = bucket
+            request.app.state.storage = client
     return request.app.state.storage, request.app.state.bucket
 
 

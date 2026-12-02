@@ -1,18 +1,19 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import pytest
-from botocore.exceptions import EndpointConnectionError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi import HTTPException
+from hiristai_database.models import Profile, Upload
 from pypdf import PdfWriter
 from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.orm import Session
 from src.modules.user import resumes
 from src.modules.user.cleanup import clean
 from src.modules.user.config import database_url
-from src.modules.user.models import Profile, Upload
 from src.modules.user.resumes import DOCX, LIMIT, PDF, storage_client, validate_resume
 
 PREFS = {
@@ -171,6 +172,69 @@ def test_database_write_failure_preserves_active_resume(client, headers):
         with engine.begin() as conn:
             conn.execute(text("DROP TRIGGER fail_switch ON candidate_profiles"))
             conn.execute(text("DROP FUNCTION fail_profile_switch()"))
+        engine.dispose()
+
+
+def test_concurrent_replacements_and_cleanup_retry(client, headers, monkeypatch):
+    owner = headers("user_concurrent_replacement")
+    assert client.post("/profile", json=PREFS, headers=owner).is_success
+    old = upload(client, owner, pdf(), "old.pdf", PDF).json()["resume"]["id"]
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        requests = [
+            workers.submit(upload, client, owner, pdf(), filename, PDF, previous=old)
+            for filename in ("first.pdf", "second.pdf")
+        ]
+        responses = [request.result(timeout=10) for request in requests]
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    active = next(
+        response.json()["resume"] for response in responses if response.is_success
+    )
+    assert client.get("/profile", headers=owner).json()["resume"] == active
+
+    engine = create_engine(database_url())
+    storage, bucket = client.app.state.storage, client.app.state.bucket
+    old_id = UUID(old)
+    try:
+        with Session(engine) as db, db.begin():
+            attempt = db.get(Upload, old_id)
+            attempt.created_at = datetime.now(UTC) - timedelta(hours=2)
+            old_key = attempt.key
+            profile_id = attempt.profile_id
+        with Session(engine) as db, db.begin():
+            # Another cleanup worker must skip the owner while replacement holds its lock.
+            db.scalar(
+                select(Profile).where(Profile.id == profile_id).with_for_update()
+            )
+            assert clean(engine, storage, bucket) == 0
+            assert storage.head_object(Bucket=bucket, Key=old_key)["ContentLength"] > 0
+
+        delete = storage.delete_object
+
+        def unavailable(**kwargs):
+            if kwargs["Key"] == old_key:
+                raise EndpointConnectionError(endpoint_url="storage")
+            return delete(**kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(storage, "delete_object", unavailable)
+            with pytest.raises(EndpointConnectionError):
+                clean(engine, storage, bucket)
+        with Session(engine) as db:
+            assert db.get(Upload, old_id) is not None
+
+        delete(Bucket=bucket, Key=old_key)
+
+        def already_missing(**kwargs):
+            if kwargs["Key"] == old_key:
+                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "DeleteObject")
+            return delete(**kwargs)
+
+        monkeypatch.setattr(storage, "delete_object", already_missing)
+        clean(engine, storage, bucket)
+        with Session(engine) as db:
+            assert db.get(Upload, old_id) is None
+        assert client.get("/profile", headers=owner).json()["resume"] == active
+    finally:
         engine.dispose()
 
 

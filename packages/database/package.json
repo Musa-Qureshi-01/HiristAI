@@ -1,0 +1,14 @@
+{
+  "name": "@hiristai/database",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "uv build",
+    "lint": "uv run --locked ruff check .",
+    "test": "uv run --locked pytest -m \"not neon\"",
+    "test:integration": "uv run --directory ../../apps/api --locked pytest",
+    "test:neon": "uv run --locked pytest -m neon -rs",
+    "db:migrate": "uv run --locked alembic upgrade head",
+    "usage": "uv run --locked python -m hiristai_database.usage"
+  }
+}

@@ -1,30 +1,87 @@
-import asyncio
 import os
 import shutil
 import socket
 import subprocess
-import sys
+from contextlib import contextmanager
 from pathlib import Path
-from time import time
+from time import monotonic, sleep, time
 from uuid import uuid4
 
 import boto3
 import jwt
+import psycopg
 import pytest
 from alembic import command
-from alembic.config import Config
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
+from hiristai_database.migration import migration_config
 from moto import mock_aws
 from src import main
 from src.modules.user import resumes
 
 
+def docker(*args):
+    return subprocess.run(
+        ["docker", *args], check=True, capture_output=True, text=True, timeout=120
+    ).stdout.strip()
+
+
+@contextmanager
+def docker_database():
+    image = os.environ.get("TEST_POSTGRES_IMAGE", "postgres:18")
+    password = uuid4().hex
+    container = docker(
+        "run",
+        "--detach",
+        "--rm",
+        "--publish",
+        "127.0.0.1:0:5432",
+        "--env",
+        "POSTGRES_USER=tester",
+        "--env",
+        f"POSTGRES_PASSWORD={password}",
+        image,
+    )
+    try:
+        port = int(
+            docker(
+                "inspect",
+                "--format",
+                '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}',
+                container,
+            )
+        )
+        url = f"postgresql://tester:{password}@127.0.0.1:{port}/postgres"
+        deadline = monotonic() + 45
+        while True:
+            try:
+                with psycopg.connect(url, connect_timeout=1):
+                    break
+            except psycopg.OperationalError:
+                if monotonic() >= deadline:
+                    pytest.fail("Disposable PostgreSQL container did not start.")
+                sleep(0.5)
+        yield url
+    finally:
+        docker("stop", container)
+
+
+def migrate(url):
+    config = migration_config()
+    config.attributes["url"] = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    command.upgrade(config, "head")
+
+
 @pytest.fixture(scope="session")
 def database(tmp_path_factory):
     """Create and migrate an isolated PostgreSQL cluster. Never connect to a developer database."""
-    temporary = tmp_path_factory.mktemp("profile-postgres")
     folder = os.environ.get("PGBIN")
+    if not folder:
+        with docker_database() as url:
+            migrate(url)
+            yield url
+        return
+    temporary = tmp_path_factory.mktemp("profile-postgres")
     initdb = str(Path(folder) / "initdb") if folder else shutil.which("initdb")
     if not initdb:
         pytest.fail(
@@ -77,11 +134,7 @@ def database(tmp_path_factory):
     )
     try:
         url = f"postgresql://tester:{password}@127.0.0.1:{port}/postgres"
-        with pytest.MonkeyPatch.context() as env:
-            env.setenv("DATABASE_URL", url)
-            command.upgrade(
-                Config(str(Path(__file__).resolve().parents[4] / "alembic.ini")), "head"
-            )
+        migrate(url)
         yield url
     finally:
         subprocess.run(
@@ -120,6 +173,7 @@ def headers(signing_key):
 
 @pytest.fixture
 def client(database, monkeypatch, signing_key):
+    monkeypatch.setattr(main, "load_dotenv", lambda: None)
     config = {
         "DATABASE_URL": database,
         "INTERNAL_JWKS_URL": "http://127.0.0.1:1/keys",
@@ -129,6 +183,7 @@ def client(database, monkeypatch, signing_key):
         "AWS_ACCESS_KEY_ID": "testing",
         "AWS_SECRET_ACCESS_KEY": "testing",
         "AWS_REGION": "us-east-1",
+        "AWS_ENDPOINT_URL_S3": "https://s3.amazonaws.com",
     }
     for name, value in config.items():
         monkeypatch.setenv(name, value)
@@ -140,13 +195,10 @@ def client(database, monkeypatch, signing_key):
         lambda self: {"keys": [dict(public, kid="test", use="sig", alg="EdDSA")]},
     )
     with mock_aws():
-        s3 = boto3.client("s3", region_name="us-east-1")
+        s3 = boto3.client(
+            "s3", region_name="us-east-1", endpoint_url="https://s3.amazonaws.com"
+        )
         s3.create_bucket(Bucket=config["RESUME_BUCKET"])
         monkeypatch.setattr(resumes, "storage_client", lambda: s3)
-        options = (
-            {"loop_factory": asyncio.SelectorEventLoop}
-            if sys.platform == "win32"
-            else {}
-        )
-        with TestClient(main.app, backend_options=options) as client:
+        with TestClient(main.app) as client:
             yield client

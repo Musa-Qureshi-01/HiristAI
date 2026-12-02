@@ -53,9 +53,8 @@ export async function CandidatePage({
       </main>
     );
   }
-  const canOpenDashboard = profile.preferences !== null;
-  if (dashboard !== canOpenDashboard)
-    redirect(canOpenDashboard ? "/dashboard" : "/profile-setup");
+  if (dashboard !== profile.complete)
+    redirect(profile.complete ? "/dashboard" : "/profile-setup");
   return (
     <main className="mx-auto max-w-2xl px-5 py-10 md:py-16">
       <div className="mb-12 flex items-center justify-between">

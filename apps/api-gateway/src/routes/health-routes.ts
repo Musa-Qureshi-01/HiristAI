@@ -46,7 +46,7 @@ export function registerHealthRoutes(
     }
 
     try {
-      const healthUrl = new URL("/health", config.coreApiUrl);
+      const healthUrl = new URL("/ready", config.coreApiUrl);
       const upstreamResponse = await fetch(healthUrl, {
         headers: { "x-request-id": response.locals.requestId as string },
         signal: AbortSignal.timeout(config.readinessTimeoutMs),

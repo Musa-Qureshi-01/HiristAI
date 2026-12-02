@@ -1,0 +1,28 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": ["$TURBO_DEFAULT$"],
+      "outputs": ["dist/**"]
+    },
+    "test": { "cache": false },
+    "test:integration": {
+      "cache": false,
+      "passThroughEnv": ["PGBIN", "TEST_POSTGRES_IMAGE"]
+    },
+    "test:neon": { "cache": false, "passThroughEnv": ["NEON_TEST_*"] },
+    "db:migrate": { "cache": false, "passThroughEnv": ["DATABASE_URL_UNPOOLED"] },
+    "usage": {
+      "cache": false,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "NEON_BRANCH_ID",
+        "RESUME_BUCKET",
+        "AWS_ENDPOINT_URL_S3",
+        "AWS_REGION",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY"
+      ]
+    }
+  }
+}

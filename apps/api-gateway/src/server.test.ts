@@ -88,7 +88,7 @@ describe("HiristAI API Gateway", () => {
   beforeAll(async () => {
     const coreApplication = express();
     coreApplication.use(express.json());
-    coreApplication.get("/health", (_request, response) => {
+    coreApplication.get("/ready", (_request, response) => {
       response.status(200).json({ status: "ok" });
     });
     coreApplication.use((request, response) => {
