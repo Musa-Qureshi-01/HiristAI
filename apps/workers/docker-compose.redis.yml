@@ -1,0 +1,8 @@
+services:
+  redis-broker:
+    image: redis:7-alpine
+    container_name: hirest-redis-broker
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    restart: unless-stopped

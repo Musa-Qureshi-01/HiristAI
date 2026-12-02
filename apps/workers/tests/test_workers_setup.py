@@ -1,0 +1,78 @@
+"""Tests for Celery worker topology, routing, Beat schedule, and resume pipeline."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from hirest_workers.celery_app import celery_app
+from hirest_workers.queues import POOL_QUEUES, QueueName, WorkerPool
+from hirest_workers.tasks.resume import parse_resume_artifact
+
+
+def _build_sample_pdf(path: Path) -> None:
+    stream = b"BT /F1 12 Tf 72 720 Td (Jane Doe - Python FastAPI Celery) Tj ET"
+    objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+        ),
+        (
+            f"4 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("latin-1")
+            + stream
+            + b"\nendstream\nendobj\n"
+        ),
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref = len(buf)
+    buf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("latin-1"))
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+    buf.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode(
+            "latin-1"
+        )
+    )
+    path.write_bytes(bytes(buf))
+
+
+def test_twelve_queues_and_six_pools_configured() -> None:
+    assert len(QueueName) == 12
+    assert len(WorkerPool) == 6
+    flattened = {q for queues in POOL_QUEUES.values() for q in queues}
+    assert flattened == set(QueueName)
+
+    configured_queues = {q.name for q in celery_app.conf.task_queues}
+    assert configured_queues == {q.value for q in QueueName}
+
+
+def test_beat_schedule_and_reliability_defaults() -> None:
+    assert celery_app.conf.task_acks_late is True
+    assert celery_app.conf.worker_prefetch_multiplier == 1
+    assert "discovery-incremental" in celery_app.conf.beat_schedule
+    assert "maintenance-stalled-tasks" in celery_app.conf.beat_schedule
+
+
+def test_parse_resume_artifact_locally(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "resume.pdf"
+    _build_sample_pdf(pdf_path)
+
+    result = parse_resume_artifact(
+        {
+            "task_id": "t-1",
+            "user_id": "u-1",
+            "artifact_id": "a-1",
+            "idempotency_key": "idem-1",
+            "filename": "resume.pdf",
+            "local_path": str(pdf_path),
+            "extract_evidence": False,
+        }
+    )
+    assert result["status"] == "parsed"
+    assert result["metadata"]["char_count"] > 0
