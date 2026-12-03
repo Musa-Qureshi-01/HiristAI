@@ -5,10 +5,33 @@ from hiristai_database.models import ResumeParse
 from hiristai_database.resume_jobs import (
     claim_resume,
     finish_resume,
+    overdue_resume_jobs,
     release_dispatch,
     reserve_dispatch_batch,
 )
 from test_profiles import PDF, PREFS, pdf, upload
+
+
+def test_overdue_check_uses_current_pending_jobs(client, headers):
+    auth = headers("user_overdue_resume")
+    assert client.post("/profile", headers=auth, json=PREFS).is_success
+    old = UUID(upload(client, auth, pdf(), "old.pdf", PDF).json()["resume"]["id"])
+    active = UUID(
+        upload(client, auth, pdf(), "new.pdf", PDF, previous=str(old)).json()["resume"][
+            "id"
+        ]
+    )
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(minutes=2)
+    with client.app.state.sessions.begin() as db:
+        db.get(ResumeParse, old).next_attempt_at = now - timedelta(hours=1)
+        active_job = db.get(ResumeParse, active)
+        assert overdue_resume_jobs(db, cutoff) == (0, None)
+        active_job.next_attempt_at = now - timedelta(minutes=3)
+        active_job.dispatch_after = now + timedelta(seconds=30)
+        assert overdue_resume_jobs(db, cutoff) == (1, active_job.next_attempt_at)
+        active_job.status = "processing"
+        assert overdue_resume_jobs(db, cutoff) == (0, None)
 
 
 def test_dispatch_retry_and_worker_recovery(client, headers):

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from celery import signals
 from docx import Document
 from pydantic import ValidationError
 
-from hirest_workers.celery_app import celery_app
+from hirest_workers.celery_app import celery_app, create_celery_app
 from hirest_workers.config import WorkerConfig
 from hirest_workers.queues import POOL_QUEUES, QueueName, WorkerPool
 from hirest_workers.tasks.resume import (
@@ -98,6 +102,24 @@ def test_resume_dispatch_uses_existing_queues() -> None:
     assert entry["task"] == dispatch_pending_resumes.name
     assert router.route({}, entry["task"])["queue"].name == "maintenance"
     assert router.route({}, parse_resume_artifact.name)["queue"].name == "resume"
+
+
+def test_resume_worker_startup_reports_missing_settings(monkeypatch) -> None:
+    module = import_module("hirest_workers.celery_app")
+    monkeypatch.setattr(module, "load_dotenv", lambda _: None)
+    monkeypatch.setattr(module, "os", SimpleNamespace(environ={}))
+    app = create_celery_app()
+    sender = Mock(app=app)
+    app.amqp.queues.select(["maintenance", "resume"])
+    with pytest.raises(SystemExit, match=r"DATABASE_URL.*RESUME_BUCKET.*AWS_SECRET_ACCESS_KEY"):
+        signals.worker_init.send(sender=sender)
+
+    app.amqp.queues.select(["analytics"])
+    signals.worker_init.send(sender=sender)
+
+    module.os.environ["DATABASE_URL"] = "postgresql://worker@localhost/profiles"
+    app.amqp.queues.select(["maintenance"])
+    signals.worker_init.send(sender=sender)
 
 
 def test_docling_extracts_pdf_and_docx(tmp_path: Path) -> None:

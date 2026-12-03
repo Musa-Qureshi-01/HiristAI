@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .models import ParseStatus, Profile, ResumeParse, Upload
@@ -26,8 +26,21 @@ def _current_jobs():
         select(ResumeParse)
         .join(Profile, Profile.resume_id == ResumeParse.upload_id)
         .where(Profile.deleted.is_(False))
-        .with_for_update(of=ResumeParse, skip_locked=True)
     )
+
+
+def overdue_resume_jobs(db: Session, cutoff: datetime) -> tuple[int, datetime | None]:
+    query = _current_jobs().with_only_columns(
+        func.count(ResumeParse.upload_id), func.min(ResumeParse.next_attempt_at)
+    )
+    # Republishing can keep moving dispatch_after without a worker claiming the job.
+    count, oldest_due = db.execute(
+        query.where(
+            ResumeParse.status == ParseStatus.PENDING,
+            ResumeParse.next_attempt_at <= cutoff,
+        )
+    ).one()
+    return count, oldest_due
 
 
 def _record_failure(
@@ -50,9 +63,9 @@ def _record_failure(
 def reserve_dispatch_batch(
     db: Session, now: datetime, *, limit: int = 25
 ) -> tuple[list[UUID], datetime]:
+    locked_jobs = _current_jobs().with_for_update(of=ResumeParse, skip_locked=True)
     expired = db.scalars(
-        _current_jobs()
-        .where(
+        locked_jobs.where(
             ResumeParse.status == ParseStatus.PROCESSING,
             ResumeParse.claim_expires_at <= now,
         )
@@ -64,14 +77,15 @@ def reserve_dispatch_batch(
 
     reserved_until = now + DISPATCH_WINDOW
     pending = db.scalars(
-        _current_jobs()
-        .where(
+        locked_jobs.where(
             ResumeParse.status == ParseStatus.PENDING,
             ResumeParse.next_attempt_at <= now,
             ResumeParse.dispatch_after <= now,
         )
         .order_by(
-            ResumeParse.dispatch_after, ResumeParse.next_attempt_at, ResumeParse.upload_id
+            ResumeParse.dispatch_after,
+            ResumeParse.next_attempt_at,
+            ResumeParse.upload_id,
         )
         .limit(limit)
     )

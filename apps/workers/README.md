@@ -49,3 +49,19 @@ Core queues new uploads durably in PostgreSQL. Beat dispatches ready records
 through Redis. The worker reads the original from storage and saves the Docling
 result for the upload. Keep the existing upload cleanup command scheduled to
 remove old files and their parse records.
+
+Workers that consume `maintenance` or `resume` validate their database
+settings before consuming tasks. The `resume` consumer also checks the bucket
+settings. Run the queue check from `apps/workers`
+with the worker's Python interpreter, including when Beat or Redis is down:
+
+```sh
+python -m hirest_workers.resume_health
+```
+
+The check reports active résumé jobs that have been eligible for parsing for at
+least two minutes and are still pending. It exits with 0 when there are none,
+1 when jobs are overdue, and 2 when the database check fails. Run it periodically
+from the same host scheduler used for database maintenance and capture the exit
+status and JSON output. Once Beat and the worker recover, they process pending
+uploads automatically.

@@ -2,10 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from urllib.parse import parse_qs, urlsplit
 
+from hiristai_database.config import database_url, service_url
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def validate_resume_settings(settings: Mapping[str, str], *, reads_storage: bool) -> None:
+    required_keys = ("DATABASE_URL",)
+    if reads_storage:
+        required_keys += (
+            "RESUME_BUCKET",
+            "AWS_ENDPOINT_URL_S3",
+            "AWS_REGION",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+        )
+    missing = [key for key in required_keys if not settings.get(key, "").strip()]
+    if missing:
+        raise RuntimeError("Missing résumé worker settings: " + ", ".join(missing))
+    database_url(settings)
+    if reads_storage:
+        service_url(settings, "AWS_ENDPOINT_URL_S3")
 
 
 class WorkerConfig(BaseSettings):

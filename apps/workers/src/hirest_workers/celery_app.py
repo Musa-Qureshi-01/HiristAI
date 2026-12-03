@@ -2,12 +2,31 @@
 
 from __future__ import annotations
 
-from celery import Celery
+import os
+
+from celery import Celery, signals
 from celery.schedules import crontab
+from dotenv import load_dotenv
 
 from hirest_workers.base import HirestTask
-from hirest_workers.config import WorkerConfig
-from hirest_workers.queues import CELERY_QUEUES, TASK_ROUTES
+from hirest_workers.config import WorkerConfig, validate_resume_settings
+from hirest_workers.queues import CELERY_QUEUES, TASK_ROUTES, QueueName
+
+
+@signals.worker_init.connect
+def check_resume_worker_settings(sender, **kwargs) -> None:
+    if sender.app.main != "hirest_workers":
+        return
+    queues = sender.app.amqp.queues.consume_from
+    reads_storage = QueueName.RESUME.value in queues
+    if not reads_storage and QueueName.MAINTENANCE.value not in queues:
+        return
+    load_dotenv(".env")
+    try:
+        validate_resume_settings(os.environ, reads_storage=reads_storage)
+    except RuntimeError as exc:
+        # Celery logs and swallows Exception in signal handlers. Exit before consuming.
+        raise SystemExit(str(exc)) from None
 
 
 def create_celery_app(config: WorkerConfig | None = None) -> Celery:
