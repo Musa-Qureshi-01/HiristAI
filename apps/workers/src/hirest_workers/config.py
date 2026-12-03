@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from urllib.parse import parse_qs, urlsplit
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,11 +15,38 @@ class WorkerConfig(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     redis_broker_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_BROKER_URL")
-    redis_result_backend: str = Field(default="redis://localhost:6379/1", alias="REDIS_RESULT_BACKEND")
+    redis_result_backend: str = Field(
+        default="redis://localhost:6379/1", alias="REDIS_RESULT_BACKEND"
+    )
 
     task_soft_time_limit: int = Field(default=120, ge=10, alias="CELERY_TASK_SOFT_TIME_LIMIT")
     task_time_limit: int = Field(default=180, ge=20, alias="CELERY_TASK_TIME_LIMIT")
     worker_concurrency: int = Field(default=4, ge=1, alias="CELERY_WORKER_CONCURRENCY")
+
+    @field_validator("redis_broker_url", "redis_result_backend")
+    @classmethod
+    def validate_redis_url(cls, value: str) -> str:
+        try:
+            endpoint = urlsplit(value)
+            host = endpoint.hostname
+            _ = endpoint.port
+        except ValueError:
+            raise ValueError("Set a valid Redis endpoint.") from None
+
+        if endpoint.scheme not in {"redis", "rediss"} or not host:
+            raise ValueError("Set a valid Redis endpoint.")
+        local = host in {"localhost", "127.0.0.1", "::1"}
+        if endpoint.scheme == "redis" and local:
+            return value
+        if endpoint.scheme != "rediss" or (not local and not endpoint.password):
+            raise ValueError("Shared Redis requires a rediss URL with a password.")
+        options = parse_qs(endpoint.query, keep_blank_values=True)
+        if options.get("ssl_cert_reqs") != ["required"] or options.get(
+            "ssl_check_hostname", ["true"]
+        ) != ["true"]:
+            raise ValueError("Redis TLS requires certificate and hostname verification.")
+        return value

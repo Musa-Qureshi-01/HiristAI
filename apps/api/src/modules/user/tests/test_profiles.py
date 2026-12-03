@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from threading import Event
 from uuid import UUID, uuid4
 from zipfile import ZipFile
 
@@ -132,6 +133,12 @@ def test_flow_and_conflicting_replacements(client, headers, monkeypatch):
     assert second["resume"]["filename"] == "new.docx"
     assert second["preferences"]["target_roles"] == ["Analyst"]
     assert (
+        upload(
+            client, owner, pdf(), "resume.pdf", PDF, first, second["resume"]["id"]
+        ).status_code
+        == 409
+    )
+    assert (
         upload(client, owner, pdf(), "stale.pdf", PDF, previous=first).status_code
         == 409
     )
@@ -148,7 +155,10 @@ def test_flow_and_conflicting_replacements(client, headers, monkeypatch):
                 .where(Profile.clerk_id == "user_flow")
                 .scalar_subquery()
             )
-            .values(created_at=datetime.now(UTC) - timedelta(days=1))
+            .values(
+                created_at=datetime.now(UTC) - timedelta(days=1),
+                write_expires_at=datetime.now(UTC) - timedelta(hours=2),
+            )
         )
     clean(engine, s3, client.app.state.bucket)
     assert s3.list_objects_v2(Bucket=client.app.state.bucket)["KeyCount"] == 1
@@ -157,10 +167,51 @@ def test_flow_and_conflicting_replacements(client, headers, monkeypatch):
     engine.dispose()
 
 
+def test_storage_does_not_lock_profile_or_allow_same_id_writes(
+    client, headers, monkeypatch
+):
+    owner = headers("user_slow_storage")
+    assert client.post("/profile", headers=owner, json=PREFS).is_success
+    upload_id = uuid4()
+    storage = resumes.storage_client()
+    write = storage.put_object
+    writing, finish = Event(), Event()
+
+    def slow_write(**kwargs):
+        writing.set()
+        assert finish.wait(timeout=10)
+        return write(**kwargs)
+
+    monkeypatch.setattr(storage, "put_object", slow_write)
+    args = (client, owner, pdf(), "slow.pdf", PDF, str(upload_id))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        pending = pool.submit(upload, *args)
+        try:
+            assert writing.wait(timeout=5)
+            profile = pool.submit(client.get, "/profile", headers=owner).result(
+                timeout=3
+            )
+            assert profile.json()["resume"] is None
+            assert pool.submit(upload, *args).result(timeout=3).status_code == 409
+
+            with client.app.state.sessions.begin() as db:
+                attempt = db.get(Upload, upload_id)
+                attempt.created_at = datetime.now(UTC) - timedelta(hours=2)
+                engine = db.get_bind()
+            clean(engine, storage, client.app.state.bucket)
+            with client.app.state.sessions.begin() as db:
+                assert db.get(Upload, upload_id) is not None
+        finally:
+            finish.set()
+        assert pending.result(timeout=5).status_code == 200
+    assert upload(*args).json()["resume"]["id"] == str(upload_id)
+
+
 def test_database_write_failure_preserves_active_resume(client, headers):
     auth = headers("user_dbfailure")
     client.post("/profile", json=PREFS, headers=auth)
     old = upload(client, auth, pdf(), "old.pdf", PDF).json()["resume"]
+    replacement_id = str(uuid4())
     engine = create_engine(database_url())
     with engine.begin() as conn:
         conn.execute(
@@ -174,7 +225,7 @@ def test_database_write_failure_preserves_active_resume(client, headers):
     try:
         assert (
             upload(
-                client, auth, docx(), "new.docx", DOCX, previous=old["id"]
+                client, auth, docx(), "new.docx", DOCX, replacement_id, old["id"]
             ).status_code
             == 503
         )
@@ -184,6 +235,9 @@ def test_database_write_failure_preserves_active_resume(client, headers):
             conn.execute(text("DROP TRIGGER fail_switch ON candidate_profiles"))
             conn.execute(text("DROP FUNCTION fail_profile_switch()"))
         engine.dispose()
+    retry = upload(client, auth, docx(), "new.docx", DOCX, replacement_id, old["id"])
+    assert retry.status_code == 200
+    assert retry.json()["resume"]["id"] == replacement_id
 
 
 def test_concurrent_replacements_and_cleanup_retry(client, headers, monkeypatch):
@@ -210,17 +264,22 @@ def test_concurrent_replacements_and_cleanup_retry(client, headers, monkeypatch)
     engine = create_engine(database_url())
     storage, bucket = client.app.state.storage, client.app.state.bucket
     old_id = UUID(old)
+    other_owner = headers("user_other_cleanup")
+    assert client.post("/profile", json=PREFS, headers=other_owner).is_success
+    other_resume = upload(client, other_owner, pdf(), "other.pdf", PDF).json()["resume"]
+    assert upload(
+        client, other_owner, pdf(), "replacement.pdf", PDF, previous=other_resume["id"]
+    ).is_success
+    other_id = UUID(other_resume["id"])
     try:
         with Session(engine) as db, db.begin():
             attempt = db.get(Upload, old_id)
             attempt.created_at = datetime.now(UTC) - timedelta(hours=2)
             old_key = attempt.key
             profile_id = attempt.profile_id
-        with Session(engine) as db, db.begin():
-            # Another cleanup worker must skip the owner while replacement holds its lock.
-            db.scalar(select(Profile).where(Profile.id == profile_id).with_for_update())
-            assert clean(engine, storage, bucket) == 0
-            assert storage.head_object(Bucket=bucket, Key=old_key)["ContentLength"] > 0
+            other = db.get(Upload, other_id)
+            other.created_at = attempt.created_at + timedelta(seconds=1)
+            other_key = other.key
 
         delete = storage.delete_object
 
@@ -231,10 +290,21 @@ def test_concurrent_replacements_and_cleanup_retry(client, headers, monkeypatch)
 
         with monkeypatch.context() as patch:
             patch.setattr(storage, "delete_object", unavailable)
-            with pytest.raises(EndpointConnectionError):
-                clean(engine, storage, bucket)
+            result = clean(engine, storage, bucket)
+            assert result.failures == 1
+            assert result.removed == 1
         with Session(engine) as db:
             assert db.get(Upload, old_id) is not None
+            assert db.get(Upload, other_id) is None
+            assert db.get(ResumeParse, other_id) is None
+        with pytest.raises(ClientError):
+            storage.head_object(Bucket=bucket, Key=other_key)
+
+        with Session(engine) as db, db.begin():
+            # Cleanup skips an owner while another transaction holds its lock.
+            db.scalar(select(Profile).where(Profile.id == profile_id).with_for_update())
+            assert clean(engine, storage, bucket).removed == 0
+            assert storage.head_object(Bucket=bucket, Key=old_key)["ContentLength"] > 0
 
         delete(Bucket=bucket, Key=old_key)
 

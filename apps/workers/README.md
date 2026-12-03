@@ -27,6 +27,11 @@ Apply the [database migration and grants](../../packages/database/README.md) and
 configure `apps/workers/.env` from the example. The worker needs read access to
 the private resume bucket. Use the same Redis broker address for Beat and the worker.
 
+The development Compose broker listens on `127.0.0.1`. For a shared deployment,
+use a private Redis endpoint and provide `REDIS_BROKER_URL` and
+`REDIS_RESULT_BACKEND` as secrets. Each URL must use `rediss://`, include the
+Redis password, and set `ssl_cert_reqs=required`.
+
 From `apps/workers`, use the worker virtual environment to run one Beat process
 and a worker that subscribes to both queues. In Linux, install the same packages
 with `apps/workers/.venv/bin/python` from the repository root and use prefork for

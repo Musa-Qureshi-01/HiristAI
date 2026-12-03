@@ -14,12 +14,13 @@ From the repository root, apply migrations explicitly with the intended environm
 uv run --project packages/database --locked --env-file apps/api/.env alembic -c packages/database/alembic.ini upgrade head
 ```
 
-Apply through `0002_resume_parses` before starting the updated Core or workers. Create dedicated login roles outside administrative roles. Run the following as the migration owner, replacing the role names with the Core and worker login roles. Grant both CONNECT on the application database and keep CREATE privileges with the migration role.
+Apply through `0003_upload_write_claim` before starting the updated Core or workers. Create dedicated login roles outside administrative roles. Run the following as the migration owner, replacing the role names with the Core and worker login roles. Grant both CONNECT on the application database and keep CREATE privileges with the migration role.
 
 ```sql
 GRANT USAGE ON SCHEMA public TO hiristai_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.candidate_profiles TO hiristai_runtime;
 GRANT SELECT, INSERT, DELETE ON public.candidate_uploads TO hiristai_runtime;
+GRANT UPDATE (write_token, write_expires_at) ON public.candidate_uploads TO hiristai_runtime;
 GRANT SELECT, INSERT ON public.resume_parses TO hiristai_runtime;
 GRANT SELECT ON public.alembic_version TO hiristai_runtime;
 

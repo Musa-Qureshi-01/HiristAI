@@ -1,8 +1,9 @@
-from datetime import UTC, datetime
+import logging
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Annotated
 from urllib.parse import unquote
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from hiristai_database.models import Profile, ResumeParse, Upload
@@ -11,7 +12,8 @@ from hiristai_database.repositories import (
     profile_for_read,
     reserve_upload,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -20,6 +22,8 @@ from .resumes import LIMIT, resume_storage, validate_resume
 from .schemas import ClerkUserEvent, Preferences
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+UPLOAD_WRITE_WINDOW = timedelta(minutes=5)
 
 
 def require_active(profile: Profile):
@@ -110,16 +114,21 @@ def store_resume(
     validate_resume(body, filename, media_type)
     digest = sha256(body).hexdigest()
     client, bucket = resume_storage(request)
-    # Reserve the key before contacting storage. The cleaner can recover after a process crash.
-    with request.app.state.sessions.begin() as db:
+    sessions = request.app.state.sessions
+    write_token = uuid4()
+    # Commit the claim before contacting storage so a crash leaves a key for cleanup.
+    with sessions.begin() as db:
         profile = lock_profile(db, clerk_id)
         require_active(profile)
         if not profile.preferences:
             raise HTTPException(409, "Save your preferences before adding a résumé.")
-        reserve_upload(db, upload_id, profile.id, filename, digest)
-    with request.app.state.sessions.begin() as db:
-        profile = lock_profile(db, clerk_id)
-        require_active(profile)
+        if profile.resume_id not in (upload_id, previous_resume):
+            raise HTTPException(
+                409, "Your résumé changed. Refresh before replacing it."
+            )
+        reserved = profile.resume_id != upload_id and reserve_upload(
+            db, upload_id, profile.id, filename, digest
+        )
         attempt = db.get(Upload, upload_id)
         if not attempt or (attempt.profile_id, attempt.digest, attempt.filename) != (
             profile.id,
@@ -129,23 +138,68 @@ def store_resume(
             raise HTTPException(409, "Choose the file again to start a new upload.")
         if profile.resume_id == attempt.id:
             return view(db, profile)
-        if profile.resume_id != previous_resume:
-            raise HTTPException(
-                409, "Your résumé changed. Refresh before replacing it."
-            )
+        # Completed uploads and attempts from before write claims have no expiry.
+        if not reserved and attempt.write_expires_at is None:
+            raise HTTPException(409, "Choose the file again to start a new upload.")
+        now = datetime.now(UTC)
+        if attempt.write_token and attempt.write_expires_at > now:
+            raise HTTPException(409, "This upload is still in progress. Please retry.")
+        attempt.write_token = write_token
+        attempt.write_expires_at = now + UPLOAD_WRITE_WINDOW
+        key = attempt.key
+
+    try:
         client.put_object(
             Bucket=bucket,
-            Key=attempt.key,
+            Key=key,
             Body=body,
             ContentType=media_type,
         )
-        stored = client.head_object(Bucket=bucket, Key=attempt.key)
+        stored = client.head_object(Bucket=bucket, Key=key)
         if stored["ContentLength"] != len(body):
             raise HTTPException(503, "Upload verification failed. Please retry.")
-        profile.resume_id = attempt.id
-        profile.completed_at = profile.completed_at or datetime.now(UTC)
-        db.add(ResumeParse(upload_id=attempt.id))
-        return view(db, profile)
+        with sessions.begin() as db:
+            profile = lock_profile(db, clerk_id)
+            require_active(profile)
+            if profile.resume_id != previous_resume:
+                raise HTTPException(
+                    409, "Your résumé changed. Refresh before replacing it."
+                )
+            attempt = db.get(Upload, upload_id)
+            now = datetime.now(UTC)
+            if (
+                attempt is None
+                or attempt.profile_id != profile.id
+                or attempt.write_token != write_token
+                or attempt.write_expires_at is None
+                or attempt.write_expires_at <= now
+            ):
+                raise HTTPException(409, "This upload expired. Please retry.")
+            attempt.write_token = None
+            attempt.write_expires_at = None
+            profile.resume_id = attempt.id
+            profile.completed_at = profile.completed_at or now
+            db.add(
+                ResumeParse(
+                    upload_id=attempt.id,
+                    next_attempt_at=now,
+                    dispatch_after=now,
+                )
+            )
+            return view(db, profile)
+    except Exception:
+        # Allow immediate retries but keep the timestamp for cleanup after an
+        # ambiguous storage timeout. A newer writer owns its own claim.
+        try:
+            with sessions.begin() as db:
+                db.execute(
+                    update(Upload)
+                    .where(Upload.id == upload_id, Upload.write_token == write_token)
+                    .values(write_token=None)
+                )
+        except SQLAlchemyError as exc:
+            logger.warning("Could not release upload claim: %s", type(exc).__name__)
+        raise
 
 
 @router.post("/internal/webhooks/clerk")

@@ -112,6 +112,12 @@ def test_restricted_runtime_permissions(database):
                 )
             )
             conn.execute(
+                text(
+                    "GRANT UPDATE (write_token, write_expires_at) ON candidate_uploads "
+                    "TO hiristai_runtime_test"
+                )
+            )
+            conn.execute(
                 text("GRANT SELECT ON alembic_version TO hiristai_runtime_test")
             )
             conn.execute(
@@ -123,6 +129,15 @@ def test_restricted_runtime_permissions(database):
                 in expected_revisions()
             )
             conn.execute(text("SELECT id FROM candidate_profiles FOR UPDATE"))
+            conn.execute(
+                text(
+                    "UPDATE candidate_uploads SET write_token = NULL, write_expires_at = NULL WHERE false"
+                )
+            )
+            with pytest.raises(ProgrammingError), conn.begin_nested():
+                conn.execute(
+                    text("UPDATE candidate_uploads SET filename = 'other' WHERE false")
+                )
             with pytest.raises(ProgrammingError), conn.begin_nested():
                 conn.execute(text("CREATE TABLE forbidden (id int)"))
             conn.execute(text("RESET ROLE"))

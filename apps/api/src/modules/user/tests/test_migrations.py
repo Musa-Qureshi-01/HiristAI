@@ -45,7 +45,7 @@ def test_packaged_history_preserves_existing_revision(database):
         with engine.connect() as connection:
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0002_resume_parses"
+                == "0003_upload_write_claim"
             )
             assert (
                 connection.scalar(
@@ -63,6 +63,9 @@ def test_packaged_history_preserves_existing_revision(database):
                 index["name"] for index in schema.get_indexes("candidate_uploads")
             } == {"ix_candidate_uploads_created_at", "ix_candidate_uploads_profile_id"}
             assert schema.has_table("external_table")
+            assert {"write_token", "write_expires_at"} <= {
+                column["name"] for column in schema.get_columns("candidate_uploads")
+            }
             assert (
                 connection.scalar(
                     text("SELECT resume_id FROM candidate_profiles WHERE id = :owner"),

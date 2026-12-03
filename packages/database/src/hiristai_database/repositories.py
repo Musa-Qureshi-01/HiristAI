@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,32 +22,37 @@ def lock_profile(db: Session, clerk_id: str) -> Profile:
 
 
 def reserve_upload(db: Session, upload_id, profile_id, filename, digest):
-    db.execute(
+    inserted = db.scalar(
         insert(Upload)
         .values(id=upload_id, profile_id=profile_id, filename=filename, digest=digest)
         .on_conflict_do_nothing()
+        .returning(Upload.id)
+    )
+    return inserted is not None
+
+
+def cleanup_candidates(cutoff):
+    # Keep keys from recently failed writes through the same grace period,
+    # since an ambiguous storage timeout can leave an object behind.
+    return (
+        select(Upload)
+        .join(Profile, Profile.id == Upload.profile_id)
+        .where(
+            Upload.created_at < cutoff,
+            Profile.resume_id.is_distinct_from(Upload.id),
+            or_(Upload.write_expires_at.is_(None), Upload.write_expires_at < cutoff),
+        )
     )
 
 
-def lock_cleanup_profile(db: Session, cutoff):
-    return db.scalar(
-        select(Profile)
-        .join(Upload, Upload.profile_id == Profile.id)
-        .where(
-            Upload.created_at < cutoff, Profile.resume_id.is_distinct_from(Upload.id)
-        )
+def lock_cleanup_attempt(db: Session, cutoff, after):
+    query = (
+        cleanup_candidates(cutoff)
+        .with_only_columns(Upload.created_at, Upload.id)
+        .order_by(Upload.created_at, Upload.id)
         .limit(1)
         .with_for_update(of=Profile, skip_locked=True)
     )
-
-
-def cleanup_attempts(db: Session, profile: Profile, cutoff):
-    return db.scalars(
-        select(Upload)
-        .where(
-            Upload.profile_id == profile.id,
-            Upload.created_at < cutoff,
-            Upload.id.is_distinct_from(profile.resume_id),
-        )
-        .limit(50)
-    )
+    if after is not None:
+        query = query.where(tuple_(Upload.created_at, Upload.id) > tuple_(*after))
+    return db.execute(query).one_or_none()

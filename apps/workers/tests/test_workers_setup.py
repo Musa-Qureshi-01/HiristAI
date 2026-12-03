@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from docx import Document
+from pydantic import ValidationError
 
 from hirest_workers.celery_app import celery_app
+from hirest_workers.config import WorkerConfig
 from hirest_workers.queues import POOL_QUEUES, QueueName, WorkerPool
 from hirest_workers.tasks.resume import (
     dispatch_pending_resumes,
@@ -63,6 +66,30 @@ def test_beat_schedule_and_reliability_defaults() -> None:
     assert celery_app.conf.worker_prefetch_multiplier == 1
     assert "discovery-incremental" in celery_app.conf.beat_schedule
     assert "maintenance-stalled-tasks" in celery_app.conf.beat_schedule
+
+
+def test_redis_accepts_loopback_or_authenticated_tls() -> None:
+    local = "redis://127.0.0.1:6379/0"
+    remote = "rediss://:test-password@redis.internal:6379/1?ssl_cert_reqs=required"
+    config = WorkerConfig(REDIS_BROKER_URL=local, REDIS_RESULT_BACKEND=remote)
+    assert config.redis_broker_url == local
+    assert config.redis_result_backend == remote
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "redis://:test-password@redis.internal:6379/0",
+        "rediss://redis.internal:6379/0?ssl_cert_reqs=required",
+        "rediss://:test-password@redis.internal:6379/0?ssl_cert_reqs=none",
+        "rediss://:test-password@redis.internal:6379/0?ssl_cert_reqs=required&ssl_check_hostname=false",
+    ],
+)
+def test_redis_rejects_insecure_shared_endpoints(url: str) -> None:
+    for key in ("REDIS_BROKER_URL", "REDIS_RESULT_BACKEND"):
+        with pytest.raises(ValidationError) as exc:
+            WorkerConfig(**{key: url})
+        assert "test-password" not in str(exc.value)
 
 
 def test_resume_dispatch_uses_existing_queues() -> None:

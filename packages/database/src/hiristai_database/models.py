@@ -43,6 +43,8 @@ class Upload(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )
+    write_token: Mapped[UUID | None]
+    write_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # A committed attempt gives cleanup a durable key even if object storage times out.
     @property

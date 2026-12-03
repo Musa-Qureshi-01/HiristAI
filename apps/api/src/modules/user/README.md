@@ -48,7 +48,7 @@ To test live, send a current development Clerk session token as a Bearer token t
 
 Both upload paths accept up to 5,242,880 bytes. The API validates the format, writes a private object, checks its stored length, then commits the active reference in PostgreSQL. A stale replacement returns 409 and the candidate can refresh. If a replacement fails, the previous file remains current.
 
-Run `uv run --locked python -m src.modules.user.cleanup` hourly from `apps/api` with the API's configuration. It deletes non-current uploads created over one hour ago and logs the outcome. Failed deletions retain their rows for the next run.
+Run `uv run --locked python -m src.modules.user.cleanup` hourly from `apps/api` with the API's configuration. It deletes non-current uploads created over one hour ago. Unfinished writes also get a one-hour grace period after their five-minute claim expires. Failed deletions retain their rows for the next run while the cleaner continues with other eligible uploads. The command reports removal and failure counts and exits nonzero on failure.
 
 ## Live acceptance
 
