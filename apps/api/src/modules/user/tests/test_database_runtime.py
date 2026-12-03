@@ -2,6 +2,7 @@ from threading import Event
 
 import pytest
 from hiristai_database.engine import application_engine
+from hiristai_database.migration import expected_revisions
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import ProgrammingError, TimeoutError
 from src import main
@@ -25,7 +26,8 @@ def test_readiness_recovers_and_liveness_stays_up(client, database):
         finally:
             with engine.begin() as conn:
                 conn.execute(
-                    text("UPDATE alembic_version SET version_num = '0001_profiles'")
+                    text("UPDATE alembic_version SET version_num = :revision"),
+                    {"revision": next(iter(expected_revisions()))},
                 )
         assert client.get("/ready").status_code == 200
     finally:
@@ -112,10 +114,13 @@ def test_restricted_runtime_permissions(database):
             conn.execute(
                 text("GRANT SELECT ON alembic_version TO hiristai_runtime_test")
             )
+            conn.execute(
+                text("GRANT SELECT, INSERT ON resume_parses TO hiristai_runtime_test")
+            )
             conn.execute(text("SET LOCAL ROLE hiristai_runtime_test"))
             assert (
                 conn.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0001_profiles"
+                in expected_revisions()
             )
             conn.execute(text("SELECT id FROM candidate_profiles FOR UPDATE"))
             with pytest.raises(ProgrammingError), conn.begin_nested():

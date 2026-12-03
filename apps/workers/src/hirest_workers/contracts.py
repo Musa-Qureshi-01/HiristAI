@@ -25,15 +25,6 @@ class TaskResult(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class ResumeParseInput(TaskEnvelope):
-    """Payload for the `resume` queue (resolves bytes at execution time)."""
-
-    filename: str
-    s3_key: str | None = None
-    local_path: str | None = None
-    extract_evidence: bool = True
-
-
 class EvidenceExtractInput(TaskEnvelope):
     """Payload for the `ai` queue to extract structured candidate evidence."""
 

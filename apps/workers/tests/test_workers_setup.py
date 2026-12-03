@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from docx import Document
+
 from hirest_workers.celery_app import celery_app
 from hirest_workers.queues import POOL_QUEUES, QueueName, WorkerPool
-from hirest_workers.tasks.resume import parse_resume_artifact
+from hirest_workers.tasks.resume import (
+    dispatch_pending_resumes,
+    parse_content,
+    parse_resume_artifact,
+)
 
 
 def _build_sample_pdf(path: Path) -> None:
@@ -59,20 +65,22 @@ def test_beat_schedule_and_reliability_defaults() -> None:
     assert "maintenance-stalled-tasks" in celery_app.conf.beat_schedule
 
 
-def test_parse_resume_artifact_locally(tmp_path: Path) -> None:
+def test_resume_dispatch_uses_existing_queues() -> None:
+    entry = celery_app.conf.beat_schedule["resume-dispatch"]
+    router = celery_app.amqp.router
+    assert entry["task"] == dispatch_pending_resumes.name
+    assert router.route({}, entry["task"])["queue"].name == "maintenance"
+    assert router.route({}, parse_resume_artifact.name)["queue"].name == "resume"
+
+
+def test_docling_extracts_pdf_and_docx(tmp_path: Path) -> None:
     pdf_path = tmp_path / "resume.pdf"
     _build_sample_pdf(pdf_path)
-
-    result = parse_resume_artifact(
-        {
-            "task_id": "t-1",
-            "user_id": "u-1",
-            "artifact_id": "a-1",
-            "idempotency_key": "idem-1",
-            "filename": "resume.pdf",
-            "local_path": str(pdf_path),
-            "extract_evidence": False,
-        }
-    )
-    assert result["status"] == "parsed"
-    assert result["metadata"]["char_count"] > 0
+    docx_path = tmp_path / "resume.docx"
+    document = Document()
+    document.add_paragraph("Jane Doe - Python FastAPI Celery")
+    document.save(docx_path)
+    for path in (pdf_path, docx_path):
+        result = parse_content(path.read_bytes(), path.name)
+        assert result["parser"] == "docling"
+        assert "FastAPI" in result["content"]

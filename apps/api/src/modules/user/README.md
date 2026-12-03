@@ -12,7 +12,7 @@ Clerk hosts login and signup. Next.js renders setup and the dashboard. Express v
 
 ## Run locally
 
-The API can serve authenticated profile reads and preference changes before résumé storage is configured. Upload requests return HTTP 503 until the bucket and S3 settings are supplied. After updating the API environment, restart it to load those settings. Candidates stay in profile setup until they save their preferences and successfully upload a résumé. After the API confirms the selected upload ID as the current résumé, the web app opens the dashboard. If an upload fails, the form displays the error and keeps the selected file and upload ID for retry.
+The API can serve authenticated profile reads and preference changes before résumé storage is configured. Upload requests return HTTP 503 until the bucket and S3 settings are supplied. After updating the API environment, restart it to load those settings. New signups enter profile setup. Direct login opens the dashboard, where candidates can also save preferences and upload a résumé. After a successful upload the dashboard shows the new résumé and its parsing status. If an upload fails, the form displays the error and keeps the selected file and upload ID for retry.
 
 Apply the package-owned migration to the intended development database before starting Core. From `apps/api`, run the following.
 
@@ -31,7 +31,7 @@ To test live, send a current development Clerk session token as a Bearer token t
 
 | Request | Contract |
 | --- | --- |
-| `GET /api/v1/users/profile` | Returns preferences, active résumé ID and filename, and the completion flag. A new candidate receives `complete: false`. |
+| `GET /api/v1/users/profile` | Returns preferences, the active résumé, and the completion flag. A new candidate receives `complete: false`. An active résumé includes `parsing: { status }`, or `parsing: null` for uploads from before rollout. |
 | `POST /api/v1/users/profile` | Saves or edits preferences using the JSON below. |
 | `POST /api/v1/users/profile/resume` | Send raw PDF or DOCX bytes with the file's MIME type, a UUID in `X-Upload-Id`, and a URL-encoded filename in `X-File-Name`. For replacements, include the current résumé ID in `X-Previous-Resume`. Use the same ID and file when retrying. |
 
@@ -52,4 +52,4 @@ Run `uv run --locked python -m src.modules.user.cleanup` hourly from `apps/api` 
 
 ## Live acceptance
 
-Sign up with a fresh development account and save preferences. Visit the dashboard directly and verify that it redirects back to setup for the missing résumé. Interrupt an upload and check that the form shows the error and retains the file. Retry and check that the dashboard opens and shows the saved filename. Sign in on a second device or revisit profile setup and verify that the completed profile opens the dashboard. Edit preferences, replace the résumé, and confirm an invalid replacement preserves the active file. Sign out and visit the dashboard directly. In Clerk's delivery history, replay a supported event and confirm the profile remains intact.
+Sign up with a fresh development account and verify it opens setup. Sign out and log in directly to verify the dashboard opens even before setup is complete. Save preferences, interrupt an upload, and check the form retains the file. With the resume worker paused, upload a text PDF or DOCX and verify the dashboard shows Pending. Start the [worker and Beat](../../../../workers/README.md) and verify the status changes to Parsed. Replace the résumé and confirm an invalid replacement preserves the active file. Sign out and visit the dashboard to verify it requires authentication. In Clerk's delivery history, replay a supported event and confirm the profile remains intact.

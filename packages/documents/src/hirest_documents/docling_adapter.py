@@ -39,8 +39,9 @@ class DoclingParser(DocumentParser):
             result = self._converter.convert(stream)
             doc = result.document
             markdown = doc.export_to_markdown()
-            plain_text = doc.export_to_text() if hasattr(doc, "export_to_text") else markdown
-            page_count = len(doc.pages) if hasattr(doc, "pages") and doc.pages else 1
+            exporter = getattr(doc, "export_to_text", None)
+            plain_text = exporter() if exporter else markdown
+            page_count = len(doc.pages) if getattr(doc, "pages", None) else None
         except Exception as exc:
             raise DocumentParseError(f"Docling failed to parse '{filename}': {exc}") from exc
 
@@ -50,6 +51,7 @@ class DoclingParser(DocumentParser):
             format=fmt,
             markdown=markdown.strip(),
             plain_text=plain_text.strip(),
+            plain_text_format="plain_text" if exporter else "markdown",
             page_count=page_count,
             parser_used="docling",
             latency_ms=latency_ms,

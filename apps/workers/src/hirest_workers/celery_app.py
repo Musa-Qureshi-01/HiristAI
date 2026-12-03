@@ -40,6 +40,11 @@ def create_celery_app(config: WorkerConfig | None = None) -> Celery:
         task_time_limit=cfg.task_time_limit,
         broker_connection_retry_on_startup=True,
         beat_schedule={
+            "resume-dispatch": {
+                "task": "hirest_workers.tasks.resume.dispatch_pending_resumes",
+                "schedule": 15,
+                "options": {"expires": 15},
+            },
             "discovery-incremental": {
                 "task": "hirest_workers.tasks.scheduled.run_discovery",
                 "schedule": 20 * 60,

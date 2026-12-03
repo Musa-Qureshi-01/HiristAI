@@ -11,7 +11,10 @@ export async function GET(
   }
   const links = createClerkAuth({
     accountPortalOrigin: process.env.CLERK_ACCOUNT_PORTAL_ORIGIN!,
-    returnUrl: new URL("/dashboard", process.env.APP_ORIGIN!).href,
+    returnUrl: new URL(
+      action === "login" ? "/dashboard" : "/profile-setup",
+      process.env.APP_ORIGIN!,
+    ).href,
   });
   const response = NextResponse.redirect(
     action === "login" ? links.signInUrl : links.signUpUrl,

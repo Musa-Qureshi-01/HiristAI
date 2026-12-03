@@ -39,10 +39,12 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Browser extensions add attributes before hydration; tolerate them only at the document roots.
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${calSans.variable}`}
+        suppressHydrationWarning
       >
         {children}
       </body>

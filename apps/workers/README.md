@@ -18,13 +18,29 @@ Asynchronous task execution layer connecting `apps/api`, `packages/documents` (D
 # 1. Start local Redis broker (noeviction)
 docker compose -f apps/workers/docker-compose.redis.yml up -d
 
-# 2. Create venv and install workers + local packages
+# 2. Create venv and install workers and their local packages
 uv venv apps/workers/.venv --python 3.12
-uv pip install --python apps/workers/.venv/Scripts/python.exe -e "apps/workers[dev]" -e packages/ai
-
-# 3. Run a worker pool (e.g. document + intelligence)
-apps/workers/.venv/Scripts/celery.exe -A hirest_workers.celery_app:celery_app worker -Q resume,ai,enrichment --loglevel=info
-
-# 4. Run the singleton Celery Beat scheduler
-apps/workers/.venv/Scripts/celery.exe -A hirest_workers.celery_app:celery_app beat --loglevel=info
+uv pip install --python apps/workers/.venv/Scripts/python.exe -e "apps/workers[dev]" -e packages/database -e packages/documents -e packages/ai
 ```
+
+Apply the [database migration and grants](../../packages/database/README.md) and
+configure `apps/workers/.env` from the example. The worker needs read access to
+the private resume bucket. Use the same Redis broker address for Beat and the worker.
+
+From `apps/workers`, use the worker virtual environment to run one Beat process
+and a worker that subscribes to both queues. In Linux, install the same packages
+with `apps/workers/.venv/bin/python` from the repository root and use prefork for
+runtime time limits.
+
+```sh
+celery -A hirest_workers.celery_app:celery_app beat --loglevel=info
+celery -A hirest_workers.celery_app:celery_app worker -Q maintenance,resume --pool=prefork --concurrency=2 --loglevel=info
+```
+
+For a Windows smoke check, use `$PWD/.venv/Scripts/celery.exe` and run the
+worker with `--pool=solo`. Verify time limits in the Linux runtime.
+
+Core queues new uploads durably in PostgreSQL. Beat dispatches ready records
+through Redis. The worker reads the original from storage and saves the Docling
+result for the upload. Keep the existing upload cleanup command scheduled to
+remove old files and their parse records.

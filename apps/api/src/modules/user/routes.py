@@ -5,12 +5,13 @@ from urllib.parse import unquote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from hiristai_database.models import Profile, Upload
+from hiristai_database.models import Profile, ResumeParse, Upload
 from hiristai_database.repositories import (
     lock_profile,
     profile_for_read,
     reserve_upload,
 )
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -31,11 +32,19 @@ def view(db: Session, profile: Profile | None):
         return {"preferences": None, "resume": None, "complete": False}
     require_active(profile)
     resume = db.get(Upload, profile.resume_id) if profile.resume_id else None
+    resume_view = None
+    if resume:
+        status = db.scalar(
+            select(ResumeParse.status).where(ResumeParse.upload_id == resume.id)
+        )
+        resume_view = {
+            "id": str(resume.id),
+            "filename": resume.filename,
+            "parsing": {"status": status} if status else None,
+        }
     return {
         "preferences": profile.preferences,
-        "resume": {"id": str(resume.id), "filename": resume.filename}
-        if resume
-        else None,
+        "resume": resume_view,
         "complete": profile.completed_at is not None,
     }
 
@@ -135,6 +144,7 @@ def store_resume(
             raise HTTPException(503, "Upload verification failed. Please retry.")
         profile.resume_id = attempt.id
         profile.completed_at = profile.completed_at or datetime.now(UTC)
+        db.add(ResumeParse(upload_id=attempt.id))
         return view(db, profile)
 
 

@@ -14,10 +14,16 @@ export type Preferences = {
   cities: string[];
   open_to_relocation: boolean;
 };
+export type ResumeParseStatus = "pending" | "processing" | "parsed" | "failed";
+
 export type Profile = {
   preferences: Preferences | null;
   complete: boolean;
-  resume: { id: string; filename: string } | null;
+  resume: {
+    id: string;
+    filename: string;
+    parsing: { status: ResumeParseStatus } | null;
+  } | null;
 };
 
 export function profileUrl() {

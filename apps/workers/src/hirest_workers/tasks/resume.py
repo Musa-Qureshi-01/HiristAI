@@ -1,76 +1,161 @@
-"""Document-pool Celery tasks (`resume` queue) bridging S3 -> Docling -> AI."""
+"""Dispatch and parse saved resumes. PostgreSQL owns the job lifecycle."""
 
-from __future__ import annotations
-
-import io
+import logging
 import os
-from pathlib import Path
-from typing import Any
+import re
+from contextlib import closing
+from datetime import UTC, datetime
+from functools import cache
+from pathlib import PurePath
+from uuid import UUID
 
-import boto3
+from botocore.exceptions import (
+    ClientError,
+    HTTPClientError,
+)
+from botocore.exceptions import (
+    ConnectionError as StorageConnectionError,
+)
 from celery import shared_task
-from pypdf import PdfReader
+from celery.exceptions import SoftTimeLimitExceeded
+from dotenv import load_dotenv
+from hiristai_database.config import database_url, required
+from hiristai_database.engine import application_engine, make_sessions
+from hiristai_database.resume_jobs import (
+    claim_resume,
+    finish_resume,
+    release_dispatch,
+    reserve_dispatch_batch,
+)
+from hiristai_database.storage import create_storage_client
+from kombu.exceptions import OperationalError
 
-from hirest_workers.contracts import ResumeParseInput, TaskResult
-
-
-def _fetch_resume_bytes(payload: ResumeParseInput) -> bytes:
-    if payload.local_path:
-        return Path(payload.local_path).read_bytes()
-    if payload.s3_key:
-        bucket = os.environ["RESUME_BUCKET"]
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=os.getenv("AWS_ENDPOINT_URL_S3"),
-            region_name=os.getenv("AWS_REGION", "ap-south-1"),
-        )
-        obj = s3.get_object(Bucket=bucket, Key=payload.s3_key)
-        return obj["Body"].read()
-    raise ValueError("Either local_path or s3_key must be provided.")
+logger = logging.getLogger(__name__)
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
 
-def _parse_with_docling_or_pypdf(data: bytes, filename: str) -> tuple[str, str]:
-    """Use Docling when available; fall back to pure-Python pypdf for PDFs."""
+class ParseFailure(Exception):
+    def __init__(self, code: str, *, retryable: bool = False):
+        super().__init__(code)
+        self.code = code
+        self.retryable = retryable
+
+
+@cache
+def resume_sessions():
+    # Initialize after the worker forks so children own their database connections.
+    load_dotenv(".env")
+    return make_sessions(application_engine(database_url(os.environ)))
+
+
+@cache
+def document_parser():
+    from hirest_documents import DocumentParsingService
+
+    return DocumentParsingService(enable_ocr=False)
+
+
+def read_resume(key: str) -> bytes:
     try:
-        from hirest_documents import DocumentParsingService
+        with closing(create_storage_client(os.environ)) as client:
+            response = client.get_object(Bucket=required(os.environ, "RESUME_BUCKET"), Key=key)
+            with closing(response["Body"]) as body:
+                data = body.read(MAX_UPLOAD_BYTES + 1)
+    except (StorageConnectionError, HTTPClientError, OSError):
+        raise ParseFailure("storage_unavailable", retryable=True) from None
+    except ClientError as exc:
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+        code = exc.response.get("Error", {}).get("Code")
+        if (
+            status in (408, 429)
+            or status >= 500
+            or code in ("RequestTimeout", "RequestTimeoutException", "SlowDown", "Throttling")
+        ):
+            raise ParseFailure("storage_unavailable", retryable=True) from None
+        raise ParseFailure("file_unavailable") from None
+    if not data or len(data) > MAX_UPLOAD_BYTES:
+        raise ParseFailure("unreadable")
+    return data
 
-        parsed = DocumentParsingService(enable_ocr=False).parse_bytes(data, filename=filename)
-        return parsed.markdown, parsed.parser_used
-    except (ImportError, OSError):
-        if filename.lower().endswith(".pdf"):
-            reader = PdfReader(io.BytesIO(data))
-            text = "\n\n".join((page.extract_text() or "").strip() for page in reader.pages)
-            return text.strip(), "pypdf_fallback"
-        raise
 
+def parse_content(data: bytes, filename: str) -> dict:
+    from hirest_documents import DocumentParseError
 
-@shared_task(name="hirest_workers.tasks.resume.parse_resume_artifact")
-def parse_resume_artifact(raw_payload: dict[str, Any]) -> dict[str, Any]:
-    """Parse an uploaded resume artifact and optionally enqueue AI evidence extraction."""
-    payload = ResumeParseInput.model_validate(raw_payload)
-    data = _fetch_resume_bytes(payload)
-    extracted_text, parser_used = _parse_with_docling_or_pypdf(data, payload.filename)
-
-    if payload.extract_evidence and extracted_text:
-        from hirest_workers.tasks.ai import extract_resume_evidence
-
-        extract_resume_evidence.delay(
-            {
-                "task_id": f"{payload.task_id}:evidence",
-                "user_id": payload.user_id,
-                "artifact_id": payload.artifact_id,
-                "idempotency_key": f"{payload.idempotency_key}:evidence",
-                "extracted_text": extracted_text,
-            }
+    # Docling can log its input name. It only needs the file extension.
+    try:
+        document = document_parser().parse_bytes(
+            data, filename="resume" + PurePath(filename).suffix.lower()
         )
+    except DocumentParseError as exc:
+        if isinstance(exc.__cause__, SoftTimeLimitExceeded):
+            raise ParseFailure("parse_timeout", retryable=True) from None
+        raise ParseFailure("unreadable") from None
 
-    return TaskResult(
-        task_id=payload.task_id,
-        status="parsed",
-        detail=f"Parsed {payload.filename} with {parser_used}.",
-        metadata={
-            "artifact_id": payload.artifact_id,
-            "parser_used": parser_used,
-            "char_count": len(extracted_text),
-        },
-    ).model_dump()
+    content = document.plain_text.replace("\x00", "").strip()
+    if not re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL).strip():
+        raise ParseFailure("unreadable")
+    return {
+        "schema_version": 1,
+        "content_format": document.plain_text_format,
+        "content": content,
+        "parser": document.parser_used,
+        "page_count": document.page_count,
+        "parsed_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@shared_task(bind=True, autoretry_for=(), ignore_result=True)
+def parse_resume_artifact(self, upload_id: str) -> None:
+    sessions = resume_sessions()
+    request_limit = (self.request.timelimit or (None, None))[0]
+    hard_limit = request_limit or self.time_limit or self.app.conf.task_time_limit
+    with sessions.begin() as db:
+        claim = claim_resume(db, UUID(upload_id), hard_limit)
+    if claim is None:
+        return
+
+    try:
+        result = parse_content(read_resume(claim.key), claim.filename)
+    except SoftTimeLimitExceeded:
+        failure = ParseFailure("parse_timeout", retryable=True)
+    except ParseFailure as exc:
+        failure = exc
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.error("Resume task %s failed: %s", upload_id, type(exc).__name__)
+        failure = ParseFailure("parse_failed")
+    else:
+        with sessions.begin() as db:
+            finish_resume(db, claim, result=result)
+        return
+
+    with sessions.begin() as db:
+        finish_resume(db, claim, error_code=failure.code, retryable=failure.retryable)
+
+
+@shared_task(bind=True, autoretry_for=(), ignore_result=True)
+def dispatch_pending_resumes(self) -> None:
+    sessions = resume_sessions()
+    with sessions.begin() as db:
+        upload_ids, reservation = reserve_dispatch_batch(db, datetime.now(UTC))
+    if not upload_ids:
+        return
+
+    published = 0
+    try:
+        with self.app.connection_for_write(
+            transport_options={
+                "socket_connect_timeout": 2,
+                "socket_timeout": 2,
+                "retry_on_timeout": False,
+            }
+        ) as connection:
+            for upload_id in upload_ids:
+                parse_resume_artifact.apply_async(
+                    args=(str(upload_id),), queue="resume", connection=connection, retry=False
+                )
+                published += 1
+    except (OperationalError, OSError):
+        # A publish may have reached Redis before the error. The worker claim is idempotent.
+        with sessions.begin() as db:
+            release_dispatch(db, upload_ids[published:], reservation, datetime.now(UTC))
+        logger.warning("Resume dispatch could not reach the broker")

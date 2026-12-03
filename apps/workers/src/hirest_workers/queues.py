@@ -51,6 +51,7 @@ POOL_QUEUES: dict[WorkerPool, tuple[QueueName, ...]] = {
 CELERY_QUEUES: tuple[Queue, ...] = tuple(Queue(q.value) for q in QueueName)
 
 TASK_ROUTES: dict[str, dict[str, str]] = {
+    "hirest_workers.tasks.resume.dispatch_pending_resumes": {"queue": QueueName.MAINTENANCE.value},
     "hirest_workers.tasks.resume.*": {"queue": QueueName.RESUME.value},
     "hirest_workers.tasks.ai.extract_resume_evidence": {"queue": QueueName.AI.value},
     "hirest_workers.tasks.ai.enrich_job_listing": {"queue": QueueName.ENRICHMENT.value},

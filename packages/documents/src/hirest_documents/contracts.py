@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -22,7 +22,8 @@ class ParsedDocument(BaseModel):
     format: DocumentFormat
     markdown: str
     plain_text: str
-    page_count: int = 1
+    plain_text_format: Literal["plain_text", "markdown"] = "plain_text"
+    page_count: int | None = None
     parser_used: str
     warnings: list[str] = Field(default_factory=list)
     latency_ms: float = 0.0

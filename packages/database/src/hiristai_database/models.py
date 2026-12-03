@@ -1,7 +1,16 @@
 from datetime import datetime
+from enum import StrEnum
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, func
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,3 +48,37 @@ class Upload(Base):
     @property
     def key(self) -> str:
         return f"profiles/{self.profile_id}/{self.id}"
+
+
+class ParseStatus(StrEnum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    PARSED = "parsed"
+    FAILED = "failed"
+
+
+class ResumeParse(Base):
+    __tablename__ = "resume_parses"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'parsed', 'failed')",
+            name="ck_resume_parse_status",
+        ),
+        Index("ix_resume_parse_status_due", "status", "next_attempt_at"),
+    )
+
+    upload_id: Mapped[UUID] = mapped_column(
+        ForeignKey("candidate_uploads.id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(String(10), server_default="pending")
+    attempt_count: Mapped[int] = mapped_column(server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    dispatch_after: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    claim_token: Mapped[UUID | None]
+    claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))

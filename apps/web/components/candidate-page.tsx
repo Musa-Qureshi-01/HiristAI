@@ -53,8 +53,7 @@ export async function CandidatePage({
       </main>
     );
   }
-  if (dashboard !== profile.complete)
-    redirect(profile.complete ? "/dashboard" : "/profile-setup");
+  if (!dashboard && profile.complete) redirect("/dashboard");
   return (
     <main className="mx-auto max-w-2xl px-5 py-10 md:py-16">
       <div className="mb-12 flex items-center justify-between">
@@ -74,7 +73,7 @@ export async function CandidatePage({
           : "Tell us which roles you’re looking for, then add your résumé to finish setup."}
       </p>
       {notification}
-      <ProfileEditor initial={profile} />
+      <ProfileEditor initial={profile} dashboard={dashboard} />
     </main>
   );
 }

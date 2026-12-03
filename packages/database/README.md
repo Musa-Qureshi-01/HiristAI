@@ -14,14 +14,23 @@ From the repository root, apply migrations explicitly with the intended environm
 uv run --project packages/database --locked --env-file apps/api/.env alembic -c packages/database/alembic.ini upgrade head
 ```
 
-The existing migration remains `0001_profiles`. Create a dedicated login role using SQL and keep it out of administrative roles. Run the following as the migration owner, replacing `hiristai_runtime` with the login role. Ensure it has CONNECT on the application database and that neither it nor its inherited roles have CREATE on the database or application schema.
+Apply through `0002_resume_parses` before starting the updated Core or workers. Create dedicated login roles outside administrative roles. Run the following as the migration owner, replacing the role names with the Core and worker login roles. Grant both CONNECT on the application database and keep CREATE privileges with the migration role.
 
 ```sql
 GRANT USAGE ON SCHEMA public TO hiristai_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.candidate_profiles TO hiristai_runtime;
 GRANT SELECT, INSERT, DELETE ON public.candidate_uploads TO hiristai_runtime;
+GRANT SELECT, INSERT ON public.resume_parses TO hiristai_runtime;
 GRANT SELECT ON public.alembic_version TO hiristai_runtime;
+
+GRANT USAGE ON SCHEMA public TO hiristai_worker;
+GRANT SELECT ON public.candidate_profiles, public.candidate_uploads TO hiristai_worker;
+GRANT UPDATE (resume_id) ON public.candidate_profiles TO hiristai_worker;
+GRANT SELECT, UPDATE ON public.resume_parses TO hiristai_worker;
 ```
+
+The worker's column grant allows it to lock the profile before claiming or
+saving a parse. The worker updates only `resume_parses`.
 
 Core exposes liveness at `/health` and checks the installed migration revision at `/ready`. Each process uses a three-connection application pool and at most one separate readiness connection.
 

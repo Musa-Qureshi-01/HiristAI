@@ -7,7 +7,8 @@ from zipfile import ZipFile
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi import HTTPException
-from hiristai_database.models import Profile, Upload
+from hiristai_database.models import Profile, ResumeParse, Upload
+from hiristai_database.resume_jobs import claim_resume, finish_resume
 from pypdf import PdfWriter
 from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.orm import Session
@@ -84,11 +85,10 @@ def test_flow_and_conflicting_replacements(client, headers, monkeypatch):
     assert upload(client, owner, pdf(), "resume.pdf", PDF).status_code == 409
     assert client.post("/profile", json=PREFS, headers=owner).status_code == 200
     first = str(uuid4())
-    assert upload(client, owner, pdf(), "resume.pdf", PDF, first).json()["complete"]
-    assert (
-        upload(client, owner, pdf(), "resume.pdf", PDF, first).json()["resume"]["id"]
-        == first
-    )
+    initial = upload(client, owner, pdf(), "resume.pdf", PDF, first).json()
+    assert initial["complete"]
+    assert initial["resume"]["parsing"] == {"status": "pending"}
+    assert upload(client, owner, pdf(), "resume.pdf", PDF, first).json() == initial
     assert (
         client.get("/profile", headers=headers("user_other")).json()["resume"] is None
     )
@@ -114,9 +114,16 @@ def test_flow_and_conflicting_replacements(client, headers, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(s3, "head_object", offline)
+        failed_id = uuid4()
         assert (
             upload(
-                client, owner, docx(), "resume.docx", DOCX, previous=first
+                client,
+                owner,
+                docx(),
+                "resume.docx",
+                DOCX,
+                str(failed_id),
+                previous=first,
             ).status_code
             == 503
         )
@@ -130,6 +137,8 @@ def test_flow_and_conflicting_replacements(client, headers, monkeypatch):
     )
     # Age only this candidate's attempts in the disposable database.
     engine = create_engine(database_url())
+    with Session(engine) as db:
+        assert db.get(ResumeParse, failed_id) is None
     with engine.begin() as conn:
         conn.execute(
             update(Upload)
@@ -143,6 +152,8 @@ def test_flow_and_conflicting_replacements(client, headers, monkeypatch):
         )
     clean(engine, s3, client.app.state.bucket)
     assert s3.list_objects_v2(Bucket=client.app.state.bucket)["KeyCount"] == 1
+    with Session(engine) as db:
+        assert db.get(ResumeParse, UUID(first)) is None
     engine.dispose()
 
 
@@ -179,6 +190,9 @@ def test_concurrent_replacements_and_cleanup_retry(client, headers, monkeypatch)
     owner = headers("user_concurrent_replacement")
     assert client.post("/profile", json=PREFS, headers=owner).is_success
     old = upload(client, owner, pdf(), "old.pdf", PDF).json()["resume"]["id"]
+    with client.app.state.sessions.begin() as db:
+        claim = claim_resume(db, UUID(old), 180)
+    assert claim is not None
     with ThreadPoolExecutor(max_workers=2) as workers:
         requests = [
             workers.submit(upload, client, owner, pdf(), filename, PDF, previous=old)
@@ -190,6 +204,8 @@ def test_concurrent_replacements_and_cleanup_retry(client, headers, monkeypatch)
         response.json()["resume"] for response in responses if response.is_success
     )
     assert client.get("/profile", headers=owner).json()["resume"] == active
+    with client.app.state.sessions.begin() as db:
+        assert not finish_resume(db, claim, result={"content": "superseded"})
 
     engine = create_engine(database_url())
     storage, bucket = client.app.state.storage, client.app.state.bucket
@@ -202,9 +218,7 @@ def test_concurrent_replacements_and_cleanup_retry(client, headers, monkeypatch)
             profile_id = attempt.profile_id
         with Session(engine) as db, db.begin():
             # Another cleanup worker must skip the owner while replacement holds its lock.
-            db.scalar(
-                select(Profile).where(Profile.id == profile_id).with_for_update()
-            )
+            db.scalar(select(Profile).where(Profile.id == profile_id).with_for_update())
             assert clean(engine, storage, bucket) == 0
             assert storage.head_object(Bucket=bucket, Key=old_key)["ContentLength"] > 0
 

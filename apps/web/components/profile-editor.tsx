@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { Button } from "./ui/button";
 import {
@@ -9,6 +9,7 @@ import {
   profileUrl,
   type Preferences,
   type Profile,
+  type ResumeParseStatus,
 } from "@/lib/profile";
 
 const field =
@@ -21,6 +22,12 @@ const split = (text: FormDataEntryValue | null) =>
     .filter(Boolean);
 const docxType =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const parseMessages: Record<ResumeParseStatus, string> = {
+  pending: "Parsing pending.",
+  processing: "Parsing your resume.",
+  parsed: "Resume parsed.",
+  failed: "We couldn’t parse this resume. Upload a PDF with selectable text or a DOCX.",
+};
 
 async function fail(response: Response): Promise<never> {
   const data = await response.json().catch(() => null);
@@ -74,7 +81,13 @@ function sendFile(
   });
 }
 
-export function ProfileEditor({ initial }: { initial: Profile }) {
+export function ProfileEditor({
+  initial,
+  dashboard,
+}: {
+  initial: Profile;
+  dashboard: boolean;
+}) {
   const { getToken } = useAuth();
   const [profile, setProfile] = useState(initial);
   const [editing, setEditing] = useState(!initial.preferences);
@@ -92,6 +105,45 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
   const [error, setError] = useState("");
   const remote = selected.includes("Remote");
   const inPerson = selected.some((item) => item !== "Remote");
+  const resumeId = profile.resume?.id;
+  const parseStatus = profile.resume?.parsing?.status;
+  const shouldPoll =
+    dashboard && (parseStatus === "pending" || parseStatus === "processing");
+
+  useEffect(() => {
+    if (!shouldPoll || !resumeId) return;
+    const controller = new AbortController();
+    let timer = setTimeout(poll, 5000);
+
+    async function poll() {
+      try {
+        const token = await getToken();
+        if (!token || controller.signal.aborted) return;
+        const response = await fetch(profileUrl(), {
+          headers: { Authorization: "Bearer " + token },
+          cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+        });
+        if (!response.ok) return;
+        const updated: Profile = await response.json();
+        if (controller.signal.aborted) return;
+        setProfile((current) =>
+          current.resume?.id === resumeId
+            ? { ...current, resume: updated.resume }
+            : current,
+        );
+      } catch {
+        // Keep the last known status and check again after a connection failure.
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
+      }
+    }
+
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [getToken, resumeId, shouldPoll]);
 
   async function run(action: (token: string) => Promise<void>) {
     setBusy(true);
@@ -151,6 +203,7 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
   function submitFile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!attachment) return;
+    const form = event.currentTarget;
     const { file, id } = attachment;
     setError("");
     setMessage("");
@@ -160,8 +213,15 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
     }
     void run(async (token) => {
       setProgress(0);
-      await sendFile(file, id, token, profile.resume?.id, setProgress);
-      window.location.replace("/dashboard?resume=uploaded");
+      const updated = await sendFile(file, id, token, resumeId, setProgress);
+      if (!dashboard) {
+        window.location.replace("/dashboard?resume=uploaded");
+        return;
+      }
+      setProfile(updated);
+      setAttachment(null);
+      form.reset();
+      setMessage("Your résumé was uploaded successfully.");
     });
   }
 
@@ -301,6 +361,7 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
         {profile.resume && (
           <p className="break-all">{profile.resume.filename}</p>
         )}
+        {parseStatus && <p role="status">{parseMessages[parseStatus]}</p>}
         <form onSubmit={submitFile}>
           <fieldset className="space-y-4" disabled={busy || !saved || editing}>
             <label className="block">

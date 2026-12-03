@@ -7,7 +7,7 @@ name = "hirest-workers"
 version = "0.1.0"
 description = "Celery worker pools, Redis broker wiring, and Beat schedules for Hirest AI"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "celery[redis]>=5.4.0",
     "redis>=5.0.0",
@@ -15,7 +15,8 @@ dependencies = [
     "pydantic-settings>=2.2.0",
     "python-dotenv>=1.0.1",
     "boto3>=1.36.0",
-    "pypdf>=5.0.0",
+    "hiristai-database",
+    "hirest-documents",
 ]
 
 [project.optional-dependencies]
