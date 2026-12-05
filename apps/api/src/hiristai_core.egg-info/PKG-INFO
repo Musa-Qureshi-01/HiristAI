@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: hiristai-core
+Version: 0.1.0
+Requires-Python: >=3.12
+Requires-Dist: fastapi<1,>=0.115
+Requires-Dist: uvicorn<1,>=0.32
+Requires-Dist: hiristai-database
+Requires-Dist: pyjwt[crypto]<3,>=2.10
+Requires-Dist: defusedxml<1,>=0.7
+Requires-Dist: pypdf<8,>=6
+Requires-Dist: python-dotenv<2,>=1
+Requires-Dist: httpx<1,>=0.27
+Requires-Dist: pydantic<3,>=2.7
+Requires-Dist: rapidfuzz<4,>=3.9
