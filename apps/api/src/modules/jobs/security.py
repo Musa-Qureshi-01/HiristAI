@@ -6,7 +6,6 @@ import html
 import ipaddress
 import re
 import socket
-from functools import lru_cache
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -44,15 +43,6 @@ def _is_blocked_ip(ip_str: str) -> bool:
     )
 
 
-@lru_cache(maxsize=512)
-def _resolve_host_ips(host: str, port: int) -> tuple[str, ...]:
-    try:
-        infos = socket.getaddrinfo(host, port)
-    except socket.gaierror as exc:
-        raise UnsafeUrlError(f"DNS resolution failed for {host}: {exc}") from exc
-    return tuple(info[4][0].split("%")[0] for info in infos)
-
-
 def validate_outbound_url(url: str) -> str:
     """Validate scheme, reject credentials/metadata/private IPs, and return normalized URL."""
     parsed = urlparse(url.strip())
@@ -67,13 +57,17 @@ def validate_outbound_url(url: str) -> str:
     if host in _METADATA_HOSTS or host in {"localhost", "localhost.localdomain"}:
         raise UnsafeUrlError(f"Blocked internal/metadata host: {host}")
 
-    # Direct IP literal check first, then cached DNS resolution check.
+    # Direct IP literal check first, then DNS resolution check.
     try:
         if _is_blocked_ip(host):
             raise UnsafeUrlError(f"Blocked non-public IP address: {host}")
     except ValueError:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        for resolved_ip in _resolve_host_ips(host, port):
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        except socket.gaierror as exc:
+            raise UnsafeUrlError(f"DNS resolution failed for {host}: {exc}") from exc
+        for info in infos:
+            resolved_ip = info[4][0].split("%")[0]
             if _is_blocked_ip(resolved_ip):
                 raise UnsafeUrlError(f"Host {host} resolves to blocked IP {resolved_ip}")
 

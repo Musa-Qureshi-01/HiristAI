@@ -1,0 +1,21 @@
+FROM python:3.12-slim
+
+RUN apt-get update -qq && apt-get install -y -qq socat && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /workspace
+
+COPY packages/database /workspace/packages/database
+COPY packages/ai /workspace/packages/ai
+COPY packages/documents /workspace/packages/documents
+COPY apps/api /workspace/apps/api
+COPY apps/workers /workspace/apps/workers
+
+RUN uv pip install --system --no-cache --torch-backend=cpu \
+    -e /workspace/packages/database \
+    -e /workspace/packages/ai \
+    -e /workspace/packages/documents \
+    -e /workspace/apps/api \
+    -e /workspace/apps/workers \
+    pytest moto pip-audit ruff python-docx
