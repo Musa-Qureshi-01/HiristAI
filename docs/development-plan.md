@@ -1,14 +1,15 @@
 # HiristAI Module-First Development Plan
 
-**Status:** Approved planning baseline  
+**Status:** Active beta implementation (Steps 0–2 & initial Modules 1–2 / User intake built; see [context.md](context.md) for live progress)  
 **Build sequence:** API Gateway → Authentication → Seven Core Modules  
+**Standards:** All modules must follow the directory layout, layering, and boundary rules in [code-standards.md](code-standards.md)  
 **Target:** India-first private beta for up to 100 active users
 
 ## 1. Delivery strategy
 
 HiristAI will be built module by module, in a strict dependency order. A module is complete only when its API contract, owned data, worker behavior, tests, operational events, and user-facing error states are complete. We do not start the next module merely because screens exist.
 
-The initial architecture is a modular monolith: one backend codebase and database, with clearly separated module folders, module-owned tables, contracts, and events. This is simpler for a founder to operate than seven separately deployed microservices, while retaining the seven service boundaries required for future extraction.
+The initial architecture is a modular monolith: one backend codebase and database, with clearly separated module folders (`apps/api/src/modules/<domain>/`), shared platform plumbing (`apps/api/src/core/`), shared infrastructure packages (`packages/database`, `packages/ai`, `packages/documents`), module-owned tables, contracts, and events. See [code-standards.md](code-standards.md) for the exact folder blueprint and boundary rules. This is simpler for a founder to operate than seven separately deployed microservices, while retaining the seven service boundaries required for future extraction.
 
 ## 2. Foundation sequence
 

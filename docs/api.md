@@ -58,20 +58,45 @@ Proxy middleware is created once per configured service and reused for subsequen
 
 ```text
 GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS /api/v1/<service-name>/*
+POST /webhooks/clerk
+GET /.well-known/hiristai-internal-jwks.json
 GET /health
 GET /ready
 ```
 
-`<service-name>` is configuration-driven. Names in `CORE_SERVICE_NAMES` proxy to `CORE_API_URL`. Names in `AI_SERVICE_NAMES` proxy to the matching entry in `AI_SERVICE_URLS`.
+`<service-name>` is configuration-driven. Names in `CORE_SERVICE_NAMES` proxy to `CORE_API_URL` (`users,job-sources,job-ingestion,candidate,resumes,matching,application-assistant,applications`). Names in `AI_SERVICE_NAMES` proxy to the matching entry in `AI_SERVICE_URLS`.
 
 The gateway removes `/api/v1/<service-name>` while forwarding. For example:
 
 ```text
-Public:   /api/v1/candidate/profile?view=summary
-Upstream: /profile?view=summary
+Public:   /api/v1/users/profile
+Upstream: /profile
+
+Public:   /api/v1/job-ingestion/jobs?q=python
+Upstream: /jobs?q=python
+
+Public:   /api/v1/job-sources/sources
+Upstream: /sources
 ```
 
-Request bodies and query parameters are streamed unchanged. The gateway forwards only `Authorization`, `Accept`, `Content-Type`, `User-Agent`, the generated `X-Request-Id`, and safe custom `X-*` headers. It does not forward client-controlled host, content-length, forwarding, readiness-token, or hop-by-hop headers.
+Request bodies and query parameters are streamed unchanged. The gateway verifies the client's Clerk session, mints a short-lived Ed25519 internal JWT (`Authorization: Bearer <internal-jwt>`), and forwards only `Accept`, `Content-Type`, `User-Agent`, the generated `X-Request-Id`, and safe custom `X-*` headers. It strips client `Authorization`, host, content-length, forwarding, readiness-token, `X-Internal-*`, and hop-by-hop headers.
+
+### Implemented Core API routes (`apps/api`, behind gateway)
+
+| Gateway Path | Upstream Path | Auth | Purpose |
+|---|---|---|---|
+| `GET /api/v1/users/profile` | `GET /profile` | Candidate JWT | Read preferences, active resume & parsing status |
+| `POST /api/v1/users/profile` | `POST /profile` | Candidate JWT | Save or update candidate preferences |
+| `POST /api/v1/users/profile/resume` | `POST /profile/resume` | Candidate JWT | Upload PDF/DOCX resume to private storage |
+| `POST /webhooks/clerk` | `POST /internal/webhooks/clerk` | Svix → Service JWT | Sync `user.created`, `user.updated`, `user.deleted` |
+| `GET /api/v1/job-ingestion/jobs` | `GET /jobs` | Candidate JWT | Search standardized jobs with filters & pagination |
+| `GET /api/v1/job-ingestion/jobs/{job_id}` | `GET /jobs/{job_id}` | Candidate JWT | Job detail, ghost-risk signals, and source provenance |
+| `POST /api/v1/job-ingestion/jobs/{job_id}/verify` | `POST /jobs/{job_id}/verify` | Admin JWT | Verify canonical job URL availability |
+| `GET /api/v1/job-sources/sources` | `GET /sources` | Admin JWT | List job sources and circuit-breaker health |
+| `POST /api/v1/job-sources/sources` | `POST /sources` | Admin JWT | Register SSRF-validated job source |
+| `POST /api/v1/job-sources/sources/{source_id}/discover` | `POST /sources/{source_id}/discover` | Admin JWT | Trigger synchronous source discovery run |
+| `GET /health` | `GET /health` | Internal | Core liveness check |
+| `GET /ready` | `GET /ready` | Internal | Core DB + Alembic migration readiness check |
 
 ## Configuration
 

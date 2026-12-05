@@ -9,7 +9,9 @@
 
 HiristAI is built as a set of seven independently owned domain modules. The modules share one deployable backend for the beta, one database, and a small set of shared platform services. This keeps founder operations simple while preserving strict module boundaries so a high-load module can later become an independent service without changing its public contract.
 
-The API Gateway is the only public backend entry point. It authenticates and authorizes requests, applies rate limits, validates request shape, routes each request to a module, and returns a consistent API response. Modules must not call another module's database tables directly; they communicate through internal interfaces and domain events.
+The API Gateway is the only public backend entry point. It authenticates and authorizes requests, applies rate limits, validates request shape, routes each request to a module, and returns a consistent API response. Modules must not call another module's database tables directly; they communicate through internal interfaces (`facade.py` / `contracts.py`) and domain events (`outbox_events`).
+
+For exact directory layout, module folder blueprints, layer dependencies, and boundary enforcement rules, see [code-standards.md](code-standards.md).
 
 ## 2. System overview
 
@@ -71,12 +73,16 @@ Authorization is ownership-first: users can access only their own candidate prof
 
 ### 3.3 Shared services
 
-- **Postgres:** transactional source of truth. Each module owns its tables and migrations.
-- **Object storage:** private encrypted storage for source resumes and generated files. Database records store object references, never public URLs.
-- **Queue and worker:** scheduled source scans, parsing, matching, AI generation, export, and notification jobs. Long-running work is not run in HTTP request handlers.
-- **AI adapter:** a shared, provider-agnostic client with structured outputs, model routing, cost caps, redacted logs, and evaluation hooks. It is a technical dependency, not an eighth domain module.
+- **Postgres (`packages/database`):** transactional source of truth (`hiristai_database`). Models and Alembic migrations live in the shared database package so `apps/api` and `apps/workers` share schema contracts, while each domain module owns its own tables and queries.
+- **Object storage (`packages/database`):** private encrypted S3-compatible storage (Neon Object Storage / Cloudflare R2) for source resumes and generated files. Database records store object keys, never public URLs.
+- **Queue and worker (`apps/workers`):** Celery + Redis/Valkey (`hirest_workers`) with 6 logical pools (`ingestion`, `intelligence`, `workflow`, `document`, `browser`, `operations`). Long-running parsing (Docling via `packages/documents`), source scans, matching, and AI generation never run in HTTP request handlers.
+- **AI adapter (`packages/ai`):** a shared, provider-agnostic LiteLLM client (`hirest_ai`) with tiered routing (`fast`, `standard`, `strong`), structured outputs, bounded validation retries, cost caps, redacted logs, and untrusted-text wrapping. It is a technical dependency, not an eighth domain module.
 - **Notification adapter:** email and web-push delivery with user preferences and retry handling.
 - **Observability:** error tracking, uptime checks, queue-depth alerts, correlation IDs, and a founder-facing failure queue.
+
+### 3.4 Internal modular monolith layering (`apps/api`)
+
+Inside `apps/api/src/`, platform plumbing lives in `core/` (config, internal JWT verification, DB sessions, global exception envelope, outbound SSRF/HTTP security, storage wiring) and domain logic lives in vertical slices under `modules/<domain>/` (`router.py` → `service.py` → `repository.py`). Note that in the initial beta codebase, Modules 1 & 2 (`Job Sources` + `Job Ingestion`) are co-located under `modules/jobs/` (with `providers/` isolated behind the `JobProvider` protocol) and candidate account/profile intake lives under `modules/user/` while keeping strict internal boundaries for future separation. See [code-standards.md](code-standards.md) for the enforced blueprint.
 
 ## 4. Module boundaries
 
