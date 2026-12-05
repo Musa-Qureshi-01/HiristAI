@@ -14,6 +14,10 @@ From the repository root:
 
 Development defaults to http://localhost:3000. Development and production builds use Next.js's documented Webpack option after a native Turbopack loading failure in this workspace.
 
+## Deploy to Vercel
+
+Import this repository as a single Vercel project for the web app. Set the Root Directory to `apps/web` and the Framework Preset to Next.js. Keep “Include source files outside of the Root Directory” enabled so the build can read the shared workspace packages. The Vercel configuration in this directory installs the `web` npm workspace and runs its Turborepo build with its workspace dependencies. No API, gateway, worker, or other backend service is deployed or routed by this project.
+
 ## Editing the page
 
 - content/landing.ts owns navigation, copy, fictional product examples, FAQs, and social profile configuration.
