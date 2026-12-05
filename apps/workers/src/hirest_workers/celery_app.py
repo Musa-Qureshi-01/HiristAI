@@ -40,6 +40,7 @@ def create_celery_app(config: WorkerConfig | None = None) -> Celery:
         include=[
             "hirest_workers.tasks.resume",
             "hirest_workers.tasks.ai",
+            "hirest_workers.tasks.jobs",
             "hirest_workers.tasks.scheduled",
         ],
     )
