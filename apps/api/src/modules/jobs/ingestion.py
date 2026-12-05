@@ -1,0 +1,333 @@
+"""Transactional job ingestion, deduplication, circuit-breaker tracking, and verification."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+
+import httpx
+from hiristai_database.job_models import (
+    Company,
+    DiscoveryRun,
+    Job,
+    JobSource,
+    JobSourceMapping,
+    JobVerificationLog,
+    OutboxEvent,
+)
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .contracts import JobProvider, RawJobPosting
+from .enrichment import enrich_job_record
+from .ghost_signals import compute_ghost_risk_signals
+from .normalizer import (
+    canonicalize_url,
+    compute_content_hash,
+    compute_fingerprint,
+    infer_employment_type,
+    infer_region_and_country,
+    infer_remote_type,
+    infer_seniority,
+    normalize_text_key,
+)
+from .providers import get_provider
+from .security import (
+    UnsafeUrlError,
+    safe_http_get,
+    sanitize_external_html,
+    validate_outbound_url,
+)
+
+CIRCUIT_FAILURE_THRESHOLD = 3
+CIRCUIT_COOLDOWN_MINUTES = 15
+
+
+def _get_or_create_company(db: Session, name: str, region: str) -> Company:
+    norm = normalize_text_key(name) or "unknown"
+    company = db.scalar(select(Company).where(Company.normalized_name == norm))
+    if company is None:
+        company = Company(name=name[:255], normalized_name=norm[:255], region=region)
+        db.add(company)
+        db.flush()
+    return company
+
+
+def _upsert_job_from_raw(
+    db: Session,
+    source: JobSource,
+    raw: RawJobPosting,
+    *,
+    now: datetime,
+    use_llm: bool,
+) -> tuple[str, Job]:
+    """Normalize, deduplicate, and upsert a single posting. Returns ('created'|'updated'|'deduped', Job)."""
+    clean_desc = sanitize_external_html(raw.description_html_or_text)
+    content_hash = compute_content_hash(clean_desc)
+    canonical = canonicalize_url(raw.source_url)
+    validate_outbound_url(canonical)
+    apply_url = canonicalize_url(raw.apply_url) if raw.apply_url else canonical
+
+    country, region = infer_region_and_country(raw.location_raw, fallback_region=source.region)
+    remote_type = infer_remote_type(raw.remote_hint, raw.location_raw, raw.title)
+    emp_type = infer_employment_type(raw.employment_type_hint, raw.title)
+    seniority = infer_seniority(raw.title)
+    fingerprint = compute_fingerprint(raw.company_name, raw.title, country or region)
+    company = _get_or_create_company(db, raw.company_name, region)
+
+    mapping = db.scalar(
+        select(JobSourceMapping).where(
+            JobSourceMapping.source_id == source.id,
+            JobSourceMapping.external_id == raw.external_id,
+        )
+    )
+    if mapping is not None:
+        job = db.get(Job, mapping.job_id)
+        assert job is not None
+        mapping.last_seen_at = now
+        mapping.raw_hash = content_hash
+        job.last_seen_at = now
+        if job.content_hash != content_hash or job.title != raw.title:
+            job.title = raw.title[:512]
+            job.normalized_title = normalize_text_key(raw.title)[:512]
+            job.description_text = clean_desc
+            job.content_hash = content_hash
+            job.location_raw = raw.location_raw
+            job.country = country
+            job.region = region
+            job.remote_type = remote_type
+            job.employment_type = emp_type
+            job.seniority = seniority
+            enrich_job_record(job, use_llm=use_llm)
+        return "updated", job
+
+    # Cross-source deduplication: match by canonical URL first, then active fingerprint.
+    existing = db.scalar(select(Job).where(Job.canonical_url == canonical))
+    if existing is None:
+        existing = db.scalar(
+            select(Job).where(Job.fingerprint == fingerprint, Job.status == "active")
+        )
+
+    if existing is not None:
+        existing.last_seen_at = now
+        db.add(
+            JobSourceMapping(
+                job_id=existing.id,
+                source_id=source.id,
+                external_id=raw.external_id,
+                source_url=canonical,
+                raw_hash=content_hash,
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+        )
+        repost_count = db.scalar(
+            select(func.count(JobSourceMapping.id)).where(JobSourceMapping.job_id == existing.id)
+        ) or 1
+        score, signals = compute_ghost_risk_signals(
+            posted_at=existing.posted_at,
+            first_seen_at=existing.first_seen_at,
+            last_verified_at=existing.last_verified_at,
+            description_text=existing.description_text,
+            repost_count=int(repost_count),
+            now=now,
+        )
+        existing.ghost_risk_score = score
+        existing.ghost_risk_signals = signals
+        return "deduped", existing
+
+    score, signals = compute_ghost_risk_signals(
+        posted_at=raw.posted_at,
+        first_seen_at=now,
+        last_verified_at=now,
+        description_text=clean_desc,
+        repost_count=1,
+        now=now,
+    )
+    job = Job(
+        company_id=company.id,
+        company_name=raw.company_name[:255],
+        title=raw.title[:512],
+        normalized_title=normalize_text_key(raw.title)[:512],
+        canonical_url=canonical[:1024],
+        apply_url=apply_url[:1024],
+        location_raw=raw.location_raw[:255] if raw.location_raw else None,
+        country=country,
+        region=region,
+        remote_type=remote_type,
+        employment_type=emp_type,
+        seniority=seniority,
+        salary_min=raw.salary_min,
+        salary_max=raw.salary_max,
+        salary_currency=raw.salary_currency,
+        description_text=clean_desc,
+        content_hash=content_hash,
+        fingerprint=fingerprint,
+        posted_at=raw.posted_at,
+        first_seen_at=now,
+        last_seen_at=now,
+        status="active",
+        verification_status="verified",
+        last_verified_at=now,
+        ghost_risk_score=score,
+        ghost_risk_signals=signals,
+    )
+    db.add(job)
+    db.flush()
+    enrich_job_record(job, use_llm=use_llm)
+
+    db.add(
+        JobSourceMapping(
+            job_id=job.id,
+            source_id=source.id,
+            external_id=raw.external_id,
+            source_url=canonical,
+            raw_hash=content_hash,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    db.add(
+        OutboxEvent(
+            aggregate_type="job",
+            aggregate_id=str(job.id),
+            event_type="job.discovered",
+            payload={"job_id": str(job.id), "source_id": str(source.id)},
+            idempotency_key=f"job.discovered:{job.id}:{content_hash[:16]}",
+        )
+    )
+    return "created", job
+
+
+def run_source_discovery(
+    db: Session,
+    source: JobSource,
+    *,
+    provider: JobProvider | None = None,
+    use_llm: bool = False,
+) -> DiscoveryRun:
+    """Execute one idempotent discovery run with circuit-breaker protection."""
+    now = datetime.now(UTC)
+    if source.circuit_open_until is not None:
+        open_until = (
+            source.circuit_open_until
+            if source.circuit_open_until.tzinfo
+            else source.circuit_open_until.replace(tzinfo=UTC)
+        )
+        if open_until > now:
+            run = DiscoveryRun(
+                source_id=source.id,
+                status="failed",
+                started_at=now,
+                finished_at=now,
+                duration_ms=0.0,
+                error_message="Circuit breaker is open for this source.",
+            )
+            db.add(run)
+            db.flush()
+            return run
+
+    run = DiscoveryRun(source_id=source.id, status="running", started_at=now)
+    db.add(run)
+    db.flush()
+
+    started = time.perf_counter()
+    try:
+        adapter = provider or get_provider(source.provider_type)
+        fetched = adapter.fetch_jobs(source.board_token_or_url, config=source.config)
+        run.jobs_fetched = len(fetched.jobs)
+
+        for raw in fetched.jobs:
+            if not raw.title or not raw.source_url:
+                continue
+            try:
+                outcome, _ = _upsert_job_from_raw(db, source, raw, now=now, use_llm=use_llm)
+                if outcome == "created":
+                    run.jobs_created += 1
+                elif outcome == "updated":
+                    run.jobs_updated += 1
+                else:
+                    run.jobs_deduped += 1
+            except (UnsafeUrlError, ValueError):
+                continue
+
+        run.status = "completed"
+        run.finished_at = datetime.now(UTC)
+        run.duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+
+        source.consecutive_failures = 0
+        source.circuit_open_until = None
+        source.health_status = "healthy"
+        source.last_success_at = run.finished_at
+        source.last_error = None
+    except (httpx.HTTPError, UnsafeUrlError, RuntimeError, ValueError, TimeoutError, OSError) as exc:
+        run.status = "failed"
+        run.finished_at = datetime.now(UTC)
+        run.duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        run.error_message = f"{type(exc).__name__}: {exc}"
+
+        source.consecutive_failures += 1
+        source.last_error = run.error_message
+        if source.consecutive_failures >= CIRCUIT_FAILURE_THRESHOLD:
+            source.health_status = "open"
+            source.circuit_open_until = run.finished_at + timedelta(minutes=CIRCUIT_COOLDOWN_MINUTES)
+        else:
+            source.health_status = "degraded"
+    db.flush()
+    return run
+
+
+def verify_job_availability(
+    db: Session,
+    job: Job,
+    *,
+    client: httpx.Client | None = None,
+) -> JobVerificationLog:
+    """Verify job URL availability; never close a job on transient network/5xx errors."""
+    now = datetime.now(UTC)
+    http_status: int | None = None
+    outcome = "unreachable"
+    detail = ""
+
+    try:
+        response = safe_http_get(job.canonical_url, client=client)
+        http_status = response.status_code
+        if http_status in {404, 410}:
+            outcome = "expired"
+            job.status = "expired"
+            job.verification_status = "expired"
+            detail = f"Source returned HTTP {http_status}."
+        elif 200 <= http_status < 400:
+            outcome = "active"
+            job.status = "active"
+            job.verification_status = "verified"
+            job.last_verified_at = now
+        else:
+            outcome = "unreachable"
+            job.verification_status = "failed"
+            detail = f"Transient HTTP {http_status}; keeping existing job status."
+    except (httpx.HTTPError, UnsafeUrlError, RuntimeError, ValueError, TimeoutError, OSError) as exc:
+        outcome = "unreachable"
+        job.verification_status = "failed"
+        detail = f"{type(exc).__name__}: {exc}"
+
+    score, signals = compute_ghost_risk_signals(
+        posted_at=job.posted_at,
+        first_seen_at=job.first_seen_at,
+        last_verified_at=job.last_verified_at,
+        description_text=job.description_text,
+        now=now,
+    )
+    job.ghost_risk_score = score
+    job.ghost_risk_signals = signals
+
+    log = JobVerificationLog(
+        job_id=job.id,
+        checked_at=now,
+        http_status=http_status,
+        outcome=outcome,
+        detail=detail or None,
+    )
+    db.add(log)
+    db.flush()
+    return log

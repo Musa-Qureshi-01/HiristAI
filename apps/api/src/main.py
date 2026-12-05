@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from .modules.jobs.routes import router as jobs_router
 from .modules.user.config import database_url, required, service_url
 from .modules.user.routes import router
 
@@ -54,6 +55,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HiristAI Core", lifespan=lifespan)
 app.include_router(router)
+app.include_router(jobs_router)
 
 
 def failure(request: Request, status: int, message: str, headers=None):

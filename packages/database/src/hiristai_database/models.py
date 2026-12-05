@@ -84,3 +84,14 @@ class ResumeParse(Base):
     claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(32))
     result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+
+
+from .job_models import (  # noqa: E402, F401
+    Company,
+    DiscoveryRun,
+    Job,
+    JobSource,
+    JobSourceMapping,
+    JobVerificationLog,
+    OutboxEvent,
+)
