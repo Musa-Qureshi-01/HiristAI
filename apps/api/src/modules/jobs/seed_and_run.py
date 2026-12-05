@@ -72,16 +72,22 @@ def main() -> None:
                 if existing is None:
                     db.add(JobSource(**item))
 
-        print("=== RUN 1: INITIAL DISCOVERY ===")
+        print("=== RUN 1: INITIAL DISCOVERY ===", flush=True)
         with sessions.begin() as db:
-            sources = db.scalars(select(JobSource).where(JobSource.enabled.is_(True))).all()
-            for source in sources:
+            source_ids = list(
+                db.scalars(select(JobSource.id).where(JobSource.enabled.is_(True))).all()
+            )
+        for source_id in source_ids:
+            with sessions.begin() as db:
+                source = db.get(JobSource, source_id)
+                assert source is not None
                 run = run_source_discovery(db, source)
                 print(
                     f"[{source.provider_type}] {source.name}: status={run.status} "
                     f"fetched={run.jobs_fetched} created={run.jobs_created} "
                     f"updated={run.jobs_updated} deduped={run.jobs_deduped} "
-                    f"duration_ms={run.duration_ms} err={run.error_message}"
+                    f"duration_ms={run.duration_ms} err={run.error_message}",
+                    flush=True,
                 )
 
         print("\n=== RUN 2: IDEMPOTENCY CHECK (Linear + Palantir) ===")
