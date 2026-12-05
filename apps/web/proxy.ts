@@ -17,5 +17,11 @@ export default clerkMiddleware(
 );
 
 export const config = {
-  matcher: ["/auth/:path*", "/profile-setup", "/dashboard", "/__clerk/:path*"],
+  matcher: [
+    "/auth/:path*",
+    "/profile-setup",
+    "/dashboard",
+    "/jobs/:path*",
+    "/__clerk/:path*",
+  ],
 };
