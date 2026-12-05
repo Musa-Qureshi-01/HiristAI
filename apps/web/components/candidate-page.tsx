@@ -56,18 +56,25 @@ export async function CandidatePage({
   if (!dashboard && profile.complete) redirect("/dashboard");
   return (
     <main className="mx-auto max-w-2xl px-5 py-10 md:py-16">
-      <div className="mb-12 flex items-center justify-between">
+      <div className="mb-10 flex items-center justify-between border-b border-border pb-4">
         <a href="/" className="wordmark">
-          Hirist<span className="text-primary">AI</span>
+          Hirist<span className="italic">AI</span>
         </a>
-        <SignOutButton>
-          <Button variant="ghost">Sign out</Button>
-        </SignOutButton>
+        <div className="flex items-center gap-2">
+          {dashboard && (
+            <Button variant="ghost" size="sm" asChild>
+              <a href="/jobs">Browse jobs</a>
+            </Button>
+          )}
+          <SignOutButton>
+            <Button variant="ghost" size="sm">Sign out</Button>
+          </SignOutButton>
+        </div>
       </div>
-      <h1 className="text-4xl font-semibold tracking-tight">
-        {dashboard ? "Welcome to your dashboard" : "Set up your job search"}
+      <h1 className="heading-sub">
+        {dashboard ? "Candidate dashboard" : "Set up your job search"}
       </h1>
-      <p className="mt-3 mb-8 text-muted-foreground">
+      <p className="mt-2 mb-8 text-sm text-muted-foreground">
         {dashboard
           ? "Manage your job preferences and résumé."
           : "Tell us which roles you’re looking for, then add your résumé to finish setup."}
