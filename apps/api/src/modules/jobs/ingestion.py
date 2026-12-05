@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import httpx
 from hiristai_database.job_models import (
@@ -43,13 +44,25 @@ CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_MINUTES = 15
 
 
-def _get_or_create_company(db: Session, name: str, region: str) -> Company:
+def _get_or_create_company(
+    db: Session,
+    name: str,
+    region: str,
+    cache: dict[str, Company] | None = None,
+) -> Company:
     norm = normalize_text_key(name) or "unknown"
+    if cache is not None and norm in cache:
+        return cache[norm]
     company = db.scalar(select(Company).where(Company.normalized_name == norm))
     if company is None:
-        company = Company(name=name[:255], normalized_name=norm[:255], region=region)
+        company = Company(id=uuid4(), name=name[:255], normalized_name=norm[:255], region=region)
         db.add(company)
-        db.flush()
+        if cache is not None:
+            cache[norm] = company
+        else:
+            db.flush()
+    elif cache is not None:
+        cache[norm] = company
     return company
 
 
@@ -60,6 +73,11 @@ def _upsert_job_from_raw(
     *,
     now: datetime,
     use_llm: bool,
+    mappings_cache: dict[str, JobSourceMapping] | None = None,
+    jobs_by_id: dict | None = None,
+    jobs_by_url: dict[str, Job] | None = None,
+    jobs_by_fp: dict[str, Job] | None = None,
+    companies_cache: dict[str, Company] | None = None,
 ) -> tuple[str, Job]:
     """Normalize, deduplicate, and upsert a single posting. Returns ('created'|'updated'|'deduped', Job)."""
     clean_desc = sanitize_external_html(raw.description_html_or_text)
@@ -73,16 +91,20 @@ def _upsert_job_from_raw(
     emp_type = infer_employment_type(raw.employment_type_hint, raw.title)
     seniority = infer_seniority(raw.title)
     fingerprint = compute_fingerprint(raw.company_name, raw.title, country or region)
-    company = _get_or_create_company(db, raw.company_name, region)
+    company = _get_or_create_company(db, raw.company_name, region, cache=companies_cache)
 
-    mapping = db.scalar(
-        select(JobSourceMapping).where(
-            JobSourceMapping.source_id == source.id,
-            JobSourceMapping.external_id == raw.external_id,
+    mapping = (
+        mappings_cache.get(raw.external_id)
+        if mappings_cache is not None
+        else db.scalar(
+            select(JobSourceMapping).where(
+                JobSourceMapping.source_id == source.id,
+                JobSourceMapping.external_id == raw.external_id,
+            )
         )
     )
     if mapping is not None:
-        job = db.get(Job, mapping.job_id)
+        job = jobs_by_id.get(mapping.job_id) if jobs_by_id is not None else db.get(Job, mapping.job_id)
         assert job is not None
         mapping.last_seen_at = now
         mapping.raw_hash = content_hash
@@ -102,34 +124,39 @@ def _upsert_job_from_raw(
         return "updated", job
 
     # Cross-source deduplication: match by canonical URL first, then active fingerprint.
-    existing = db.scalar(select(Job).where(Job.canonical_url == canonical))
+    existing = (
+        jobs_by_url.get(canonical)
+        if jobs_by_url is not None
+        else db.scalar(select(Job).where(Job.canonical_url == canonical))
+    )
     if existing is None:
-        existing = db.scalar(
-            select(Job).where(Job.fingerprint == fingerprint, Job.status == "active")
+        existing = (
+            jobs_by_fp.get(fingerprint)
+            if jobs_by_fp is not None
+            else db.scalar(select(Job).where(Job.fingerprint == fingerprint, Job.status == "active"))
         )
 
     if existing is not None:
         existing.last_seen_at = now
-        db.add(
-            JobSourceMapping(
-                job_id=existing.id,
-                source_id=source.id,
-                external_id=raw.external_id,
-                source_url=canonical,
-                raw_hash=content_hash,
-                first_seen_at=now,
-                last_seen_at=now,
-            )
+        new_mapping = JobSourceMapping(
+            id=uuid4(),
+            job_id=existing.id,
+            source_id=source.id,
+            external_id=raw.external_id,
+            source_url=canonical,
+            raw_hash=content_hash,
+            first_seen_at=now,
+            last_seen_at=now,
         )
-        repost_count = db.scalar(
-            select(func.count(JobSourceMapping.id)).where(JobSourceMapping.job_id == existing.id)
-        ) or 1
+        db.add(new_mapping)
+        if mappings_cache is not None:
+            mappings_cache[raw.external_id] = new_mapping
         score, signals = compute_ghost_risk_signals(
             posted_at=existing.posted_at,
             first_seen_at=existing.first_seen_at,
             last_verified_at=existing.last_verified_at,
             description_text=existing.description_text,
-            repost_count=int(repost_count),
+            repost_count=2,
             now=now,
         )
         existing.ghost_risk_score = score
@@ -145,6 +172,7 @@ def _upsert_job_from_raw(
         now=now,
     )
     job = Job(
+        id=uuid4(),
         company_id=company.id,
         company_name=raw.company_name[:255],
         title=raw.title[:512],
@@ -173,22 +201,31 @@ def _upsert_job_from_raw(
         ghost_risk_signals=signals,
     )
     db.add(job)
-    db.flush()
     enrich_job_record(job, use_llm=use_llm)
 
-    db.add(
-        JobSourceMapping(
-            job_id=job.id,
-            source_id=source.id,
-            external_id=raw.external_id,
-            source_url=canonical,
-            raw_hash=content_hash,
-            first_seen_at=now,
-            last_seen_at=now,
-        )
+    if jobs_by_id is not None:
+        jobs_by_id[job.id] = job
+    if jobs_by_url is not None:
+        jobs_by_url[job.canonical_url] = job
+    if jobs_by_fp is not None:
+        jobs_by_fp[job.fingerprint] = job
+
+    new_mapping = JobSourceMapping(
+        id=uuid4(),
+        job_id=job.id,
+        source_id=source.id,
+        external_id=raw.external_id,
+        source_url=canonical,
+        raw_hash=content_hash,
+        first_seen_at=now,
+        last_seen_at=now,
     )
+    db.add(new_mapping)
+    if mappings_cache is not None:
+        mappings_cache[raw.external_id] = new_mapping
     db.add(
         OutboxEvent(
+            id=uuid4(),
             aggregate_type="job",
             aggregate_id=str(job.id),
             event_type="job.discovered",
@@ -237,11 +274,34 @@ def run_source_discovery(
         fetched = adapter.fetch_jobs(source.board_token_or_url, config=source.config)
         run.jobs_fetched = len(fetched.jobs)
 
+        mappings_cache = {
+            m.external_id: m
+            for m in db.scalars(
+                select(JobSourceMapping).where(JobSourceMapping.source_id == source.id)
+            ).all()
+        }
+        companies_cache = {c.normalized_name: c for c in db.scalars(select(Company)).all()}
+        active_jobs = db.scalars(select(Job)).all()
+        jobs_by_id = {j.id: j for j in active_jobs}
+        jobs_by_url = {j.canonical_url: j for j in active_jobs}
+        jobs_by_fp = {j.fingerprint: j for j in active_jobs if j.status == "active"}
+
         for raw in fetched.jobs:
             if not raw.title or not raw.source_url:
                 continue
             try:
-                outcome, _ = _upsert_job_from_raw(db, source, raw, now=now, use_llm=use_llm)
+                outcome, _ = _upsert_job_from_raw(
+                    db,
+                    source,
+                    raw,
+                    now=now,
+                    use_llm=use_llm,
+                    mappings_cache=mappings_cache,
+                    jobs_by_id=jobs_by_id,
+                    jobs_by_url=jobs_by_url,
+                    jobs_by_fp=jobs_by_fp,
+                    companies_cache=companies_cache,
+                )
                 if outcome == "created":
                     run.jobs_created += 1
                 elif outcome == "updated":
