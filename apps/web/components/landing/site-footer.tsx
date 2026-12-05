@@ -1,53 +1,45 @@
-import { navigation, socials } from "@/content/landing";
+import { siteConfig } from "@/config/site";
+
 export function SiteFooter() {
-  const activeSocials = socials.filter(
-    (social): social is { name: string; href: string } => Boolean(social.href),
-  );
   return (
-    <footer className="border-t border-border py-10">
-      <div className="page-width">
-        <div className="flex flex-col justify-between gap-8 sm:flex-row">
-          <div>
-            <a href="#top" className="wordmark">
-              Hirist<span className="text-primary">AI</span>
+    <footer className="bg-surface-dark text-surface-dark-foreground">
+      <div className="page-container py-16 md:py-24">
+        <div className="grid gap-12 md:grid-cols-12">
+          <div className="md:col-span-5">
+            <a href="/" className="wordmark text-surface-dark-foreground">
+              Hirist<span className="italic">AI</span>
             </a>
-            <p className="mt-3 text-sm text-muted-foreground">
-              A clearer path through your job search.
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-surface-dark-foreground/75">
+              {siteConfig.tagline}. Built with explicit candidate approval and transparent source provenance.
             </p>
           </div>
-          <nav
-            aria-label="Footer navigation"
-            className="flex flex-wrap items-start gap-x-7 gap-y-3"
-          >
-            {navigation.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                className="text-sm text-muted-foreground hover:text-primary"
-              >
-                {link.label}
-              </a>
+
+          <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 md:col-span-7">
+            {siteConfig.footerColumns.map((col) => (
+              <div key={col.heading}>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-surface-dark-foreground/60">
+                  {col.heading}
+                </h3>
+                <ul className="mt-4 space-y-2.5 text-sm">
+                  {col.links.map((link) => (
+                    <li key={link.label}>
+                      <a
+                        href={link.href}
+                        className="text-surface-dark-foreground/85 transition-colors hover:text-accent"
+                      >
+                        {link.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ))}
-          </nav>
+          </div>
         </div>
-        <div className="mt-10 flex flex-wrap justify-between gap-4 border-t border-border pt-6 text-xs text-muted-foreground">
-          <p>© {new Date().getFullYear()} HiristAI</p>
-          <p>Built with intention. Starting in India.</p>
-          {activeSocials.length > 0 && (
-            <nav aria-label="Company social profiles" className="flex gap-5">
-              {activeSocials.map((s) => (
-                <a
-                  key={s.name}
-                  href={s.href}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  {s.name}
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              ))}
-            </nav>
-          )}
+
+        <div className="mt-14 flex flex-col items-start justify-between gap-4 border-t border-surface-dark-foreground/15 pt-8 text-xs text-surface-dark-foreground/60 sm:flex-row sm:items-center">
+          <p>© {new Date().getFullYear()} HiristAI. All rights reserved.</p>
+          <p>Controlled MVP · Candidate-first career intelligence</p>
         </div>
       </div>
     </footer>

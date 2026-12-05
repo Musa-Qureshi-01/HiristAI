@@ -1,154 +1,170 @@
-export const navigation = [
-  { label: "How it works", href: "#how-it-works" },
-  { label: "Product", href: "#product" },
-  { label: "About", href: "#about" },
-];
-
-export const hero = {
-  label: "In development · Early access",
-  title: ["Find the right roles.", "Apply with confidence."],
-  description:
-    "We’re building one workspace to discover relevant jobs, prepare tailored applications, and keep your job search organized.",
-  primary: "Join early access",
-  secondary: "See how it works",
-  note: "Early-access registration is coming soon.",
+export const heroContent = {
+  eyebrow: "Career intelligence · Controlled MVP",
+  headlineStart: "Clarity",
+  headlineEnd: "in every application.",
+  subtitle:
+    "Discover verified openings across India and global remote teams, inspect explainable role intelligence, and prepare every application under your explicit control.",
+  primaryCta: { label: "Get started free", href: "/auth/signup" },
+  secondaryCta: { label: "Browse verified jobs", href: "/jobs" },
 };
 
-export const workflow = [
+export const switchbladeTabs = [
   {
-    title: "Tell us what you’re looking for",
-    text: "Add your resume, confirm your details, and choose your preferred roles and locations.",
-  },
-  {
-    title: "Explore relevant opportunities",
-    text: "See openings with match reasons, skill gaps, and links to the original listings.",
-  },
-  {
-    title: "Review your application",
-    text: "Check tailored materials and prepare supported application forms. You make the final submission.",
-  },
-  {
-    title: "Keep track of what happens next",
-    text: "Organize applications, record outcomes, and plan your follow-ups.",
-  },
-];
-
-export const features = [
-  {
-    id: "product",
-    label: "Discover",
-    title: "Understand why a role fits.",
-    description:
-      "We’re building recommendations around your experience and preferences, with clear match reasons and links back to the original opening.",
-    points: [
-      ["See the source", "Open the original listing and check its details."],
-      [
-        "Understand the match",
-        "Review relevant skills alongside potential gaps.",
-      ],
-      ["Keep useful opportunities", "Save roles you want to return to."],
+    id: "discovery",
+    label: "Job Discovery",
+    badge: "Live",
+    query: "Senior Python Engineer · India or Remote",
+    items: [
+      {
+        role: "Senior Backend Engineer",
+        company: "Direct ATS · Greenhouse",
+        meta: "Bengaluru · Hybrid · Verified",
+        skills: ["Python", "FastAPI", "PostgreSQL"],
+        risk: null,
+      },
+      {
+        role: "Staff Platform Engineer",
+        company: "Direct ATS · Lever",
+        meta: "Europe · Remote · Verified",
+        skills: ["TypeScript", "PostgreSQL", "Docker"],
+        risk: null,
+      },
     ],
+  },
+  {
+    id: "intelligence",
+    label: "Job Intelligence",
+    badge: "Live",
+    query: "Explainable signals · Never fabricated",
+    items: [
+      {
+        role: "Principal Systems Engineer",
+        company: "Multi-source deduplicated (2 sources)",
+        meta: "Posted 52 days ago · Stale-age signal",
+        skills: ["Go", "Kubernetes", "AWS"],
+        risk: "35% stale signal: posted > 45 days ago",
+      },
+    ],
+  },
+  {
+    id: "profile",
+    label: "Candidate Profile",
+    badge: "Live",
+    query: "Your confirmed facts & résumé intake",
+    items: [
+      {
+        role: "Master Profile & Preferences",
+        company: "Clerk-authenticated · Private S3",
+        meta: "Target roles, work mode, PDF/DOCX verified",
+        skills: ["3–5 yrs", "Hybrid / Remote", "Bengaluru"],
+        risk: null,
+      },
+    ],
+  },
+] as const;
+
+export const workflowSteps = [
+  {
+    step: "01",
+    status: "Live",
+    title: "Build your candidate baseline",
+    body: "Sign in, set target roles, work arrangements, and upload a validated PDF or DOCX résumé to private storage.",
+  },
+  {
+    step: "02",
+    status: "Live",
+    title: "Discover verified openings",
+    body: "Search deduplicated listings pulled from direct ATS feeds and permitted boards with source provenance.",
+  },
+  {
+    step: "03",
+    status: "Live",
+    title: "Inspect role intelligence",
+    body: "Review extracted skills, experience cues, and explainable stale-listing risk signals before spending time applying.",
+  },
+  {
+    step: "04",
+    status: "Planned",
+    title: "Approve & track submissions",
+    body: "Tailor materials from your confirmed career facts, approve the exact payload, and track outcomes in one place.",
+  },
+] as const;
+
+export const capabilities = [
+  {
+    id: "discover",
+    eyebrow: "Available now",
+    title: "Centralized discovery, without duplicate noise.",
+    body: "HiristAI collects postings from direct Greenhouse, Lever, and Ashby boards alongside permitted discovery feeds, canonicalizes URLs, and merges cross-source duplicates into one clean record.",
+    bullets: [
+      "Covers India, North America, Europe, Nordics, Middle East, and APAC.",
+      "Strips tracking parameters and unsafe HTML before anything reaches your screen.",
+      "Preserves direct links back to the employer's original posting.",
+    ],
+    previewTitle: "Cross-source deduplication",
+    previewMeta: "2 sources merged · 1 canonical record",
+    previewTags: ["Greenhouse", "Lever", "SSRF-checked"],
+  },
+  {
+    id: "verify",
+    eyebrow: "Available now",
+    title: "Explainable risk signals, never guesswork.",
+    body: "Missing salary or qualification details stay marked as unknown—never invented. Listings carry transparent verification timestamps and advisory indicators for aged or repeatedly reposted roles.",
+    bullets: [
+      "Flags postings aged > 45 days or repeatedly reposted across boards.",
+      "Never closes a job on a temporary network hiccup—requires explicit 404/410 evidence.",
+      "Separates deterministic skill extraction from optional AI enrichment.",
+    ],
+    previewTitle: "Verification & risk ledger",
+    previewMeta: "HTTP 200 verified · 0 fabricated fields",
+    previewTags: ["Explainable signals", "Provenance preserved"],
   },
   {
     id: "prepare",
-    label: "Prepare",
-    title: "Put your experience into context.",
-    description:
-      "Our planned application tools will help you tailor your resume and cover note to a role, using the career facts you’ve reviewed and confirmed.",
-    points: [
-      [
-        "Review proposed changes",
-        "See what has changed before approving a draft.",
-      ],
-      [
-        "Keep your experience accurate",
-        "Supply missing information and correct extracted details.",
-      ],
-      [
-        "Stay in control",
-        "Approve your materials and review supported forms before submitting.",
-      ],
+    eyebrow: "Planned beta",
+    title: "Evidence-grounded preparation under your control.",
+    body: "Upcoming workflow stages pair Docling résumé parsing with our LiteLLM gateway so tailored drafts only cite facts you have reviewed and explicitly approved.",
+    bullets: [
+      "Explicit pre-submission approval bound to exact documents and answers.",
+      "Isolated browser execution for supported ATS forms—no CAPTCHA bypass.",
+      "Full application status timeline and follow-up reminders.",
     ],
+    previewTitle: "Approval-gated workflow",
+    previewMeta: "AWAITING_APPROVAL → APPROVED",
+    previewTags: ["Human-in-the-loop", "Zero fabrication"],
+  },
+] as const;
+
+export const trustPillars = [
+  {
+    title: "Explicit candidate control",
+    body: "No silent auto-apply. Every application step is designed around candidate review and explicit approval.",
   },
   {
-    id: "track",
-    label: "Track",
-    title: "Know where every application stands.",
-    description:
-      "We’re building a tracker that connects each application with its role, reviewed documents, and next steps.",
-    points: [
-      [
-        "See your progress",
-        "Distinguish preparation from a completed submission.",
-      ],
-      [
-        "Remember what you sent",
-        "Return to the materials associated with an application.",
-      ],
-      [
-        "Plan your next step",
-        "Add notes, update outcomes, and set follow-ups.",
-      ],
-    ],
+    title: "Private document storage",
+    body: "Uploaded PDF and DOCX résumés are validated server-side and stored in private encrypted object storage.",
+  },
+  {
+    title: "Direct ATS provenance",
+    body: "Listings retain their original source URLs, timestamps, and verification history so you can always inspect the source.",
   },
 ] as const;
 
-export const exampleRole = {
-  title: "Frontend Developer",
-  company: "Example company",
-  location: "Bengaluru",
-  mode: "Hybrid",
-  reasons: ["Relevant React experience", "Matches your preferred location"],
-  gap: "TypeScript experience requested",
-};
-
-export const about = {
-  label: "Why we’re building HiristAI",
-  title: "More attention for your next opportunity.",
-  paragraphs: [
-    "A job search brings together scattered listings, repeated forms, different resume versions, and follow-ups that are easy to lose track of.",
-    "We’re building HiristAI to make that process easier to understand and manage, starting with job seekers in India.",
-    "We’re at an early stage. Early-access feedback will help us understand where the product is useful and what needs improvement.",
-  ],
-};
-
 export const faqs = [
-  [
-    "What is HiristAI?",
-    "HiristAI is an early-stage product being built to help job seekers discover relevant openings, prepare application materials, and organize their applications.",
-  ],
-  [
-    "Can I use it today?",
-    "We’re currently developing the product. Early-access registration is coming soon.",
-  ],
-  [
-    "Who is it being built for?",
-    "Our initial focus is job seekers in India who want a more organized, informed application process.",
-  ],
-  [
-    "Will HiristAI submit applications for me?",
-    "In the planned beta, you review your materials and make the final submission. Application assistance will support explicitly tested forms.",
-  ],
-  [
-    "Will early access be free?",
-    "We’ll share access terms and any pricing before you decide to use the beta.",
-  ],
-  ["When will access open?", "We haven’t announced a launch date yet."],
+  {
+    q: "What works in HiristAI today?",
+    a: "Candidate sign-in (Clerk), profile preferences, validated PDF/DOCX résumé uploads, and the searchable Job Discovery catalog with deduplication and explainable verification signals are live.",
+  },
+  {
+    q: "What is still in active development?",
+    a: "Automated AI résumé tailoring exports, approval-gated ATS form submission, and full application tracking timelines are part of the staged beta roadmap.",
+  },
+  {
+    q: "Does HiristAI invent skills, salaries, or qualifications?",
+    a: "No. Missing salary or experience fields remain unknown, and AI enrichment is strictly constrained to facts present in the source posting or your confirmed profile.",
+  },
+  {
+    q: "Which regions does job discovery support?",
+    a: "The catalog normalizes openings across India, North America, Europe, the Nordics, the Middle East, and Asia-Pacific, depending on configured permitted sources.",
+  },
 ] as const;
-
-export const earlyAccess = {
-  title: "Help shape a better job search.",
-  description:
-    "We’re preparing early access to HiristAI. Registration isn’t open in this preview yet.",
-  notice: "Design preview — email addresses are not collected or saved.",
-  invalid: "Enter a valid email address.",
-  result: "Preview complete. No email was registered.",
-};
-
-// Activate only verified company destinations; do not infer handles.
-export const socials: { name: string; href: string | null }[] = [
-  { name: "LinkedIn", href: null },
-  { name: "X", href: null },
-  { name: "Instagram", href: null },
-  { name: "GitHub", href: null },
-];

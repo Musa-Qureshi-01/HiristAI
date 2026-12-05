@@ -1,0 +1,91 @@
+/* ==========================================================================
+   HiristAI Design System — Foundation, Semantic & Component Tokens
+   Single source of truth. Change --brand-accent to re-theme brand surfaces.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* 1. Foundation Tokens — Brand & Neutrals */
+  --brand-accent: #fbf582;
+  --brand-ink: #28030f;
+  --brand-cream: #fcfaf8;
+  --brand-sand: #f9f4f1;
+  --brand-muted: #755760;
+  --brand-sage: #2e6b5e;
+
+  --neutral-white: #ffffff;
+  --neutral-100: #f6f0ec;
+  --neutral-200: #e9e0dc;
+  --neutral-300: #d6c8c3;
+
+  /* Foundation — Typography */
+  --font-display-family: var(--font-editorial-serif), Georgia, serif;
+  --font-sans-family: var(--font-body-sans), system-ui, -apple-system, sans-serif;
+  --font-mono-family: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Foundation — Spacing & Radii */
+  --space-global-x: clamp(1.25rem, 4vw, 4rem);
+  --space-section-sm: clamp(2.5rem, 5vw, 3.5rem);
+  --space-section-lg: clamp(4.5rem, 8vw, 7rem);
+
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+  --radius-3xl: 2.25rem;
+  --radius-pill: 9999px;
+
+  /* Foundation — Warm Brown Shadows & Motion */
+  --shadow-xs: 0 1px 3px 1px rgba(120, 90, 60, 0.06), 0 1px 1px 0 rgba(120, 90, 60, 0.03);
+  --shadow-sm: 0 4px 14px -2px rgba(40, 3, 15, 0.06), 0 1px 3px 0 rgba(40, 3, 15, 0.04);
+  --shadow-md: 0 16px 40px -12px rgba(40, 3, 15, 0.12), 0 4px 12px -4px rgba(40, 3, 15, 0.06);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-fast: 150ms;
+  --duration-base: 250ms;
+
+  /* 2. Semantic Tokens — Surfaces & Ink */
+  --background: var(--brand-cream);
+  --foreground: var(--brand-ink);
+  --surface: var(--neutral-white);
+  --surface-subtle: var(--brand-sand);
+  --surface-dark: var(--brand-ink);
+  --surface-dark-foreground: var(--brand-sand);
+
+  /* Semantic — Primary (Dark Bark CTA) & Derived Brand Accent */
+  --primary: var(--brand-ink);
+  --primary-hover: color-mix(in srgb, var(--brand-ink) 86%, #ffffff);
+  --primary-foreground: var(--brand-sand);
+
+  --accent: var(--brand-accent);
+  --accent-hover: color-mix(in srgb, var(--brand-accent) 88%, var(--brand-ink));
+  --accent-soft: color-mix(in srgb, var(--brand-accent) 28%, var(--brand-cream));
+  --accent-foreground: var(--brand-ink);
+
+  --muted: var(--neutral-100);
+  --muted-foreground: var(--brand-muted);
+
+  --border: var(--neutral-200);
+  --border-strong: var(--neutral-300);
+  --input: var(--neutral-300);
+  --ring: color-mix(in srgb, var(--brand-accent) 65%, var(--brand-ink));
+  --overlay: rgba(40, 3, 15, 0.45);
+
+  /* Semantic — Independent Status Tokens (unaffected by --brand-accent) */
+  --success: #166534;
+  --success-bg: #dcfce7;
+  --warning: #92400e;
+  --warning-bg: #fef3c7;
+  --destructive: #b42318;
+  --destructive-bg: #fee2e2;
+  --info: #1e40af;
+  --info-bg: #dbeafe;
+
+  /* 3. Component Tokens */
+  --header-height: 4.5rem; /* 72px */
+  --banner-height: 2.75rem; /* 44px */
+  --btn-radius: var(--radius-md); /* 12px */
+  --card-radius: var(--radius-lg);
+  --hero-media-radius: var(--radius-3xl);
+  --container-max: 80rem; /* 1280px */
+}
