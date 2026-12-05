@@ -35,7 +35,6 @@
     "@types/react-dom": "19.2.5",
     "eslint": "^10.16.0",
     "lightningcss": "^1.33.0",
-    "lightningcss-win32-x64-msvc": "^1.33.0",
     "postcss": "^8.5.23",
     "tailwindcss": "^4.3.5",
     "typescript": "7.0.2"
