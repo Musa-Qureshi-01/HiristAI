@@ -24,6 +24,8 @@ export const config = {
     "/jobs/:path*",
     "/resumes",
     "/resumes/:path*",
+    "/applications",
+    "/applications/:path*",
     "/__clerk/:path*",
   ],
 };

@@ -65,6 +65,9 @@ export async function CandidatePage({
           {dashboard && (
             <>
               <Button variant="ghost" size="sm" asChild>
+                <a href="/applications">Applications</a>
+              </Button>
+              <Button variant="ghost" size="sm" asChild>
                 <a href="/resumes">Resume Studio</a>
               </Button>
               <Button variant="ghost" size="sm" asChild>
