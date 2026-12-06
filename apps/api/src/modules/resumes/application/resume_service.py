@@ -680,38 +680,51 @@ def run_assessment(
 def _store_artifact_bytes(
     *, profile_id: UUID, artifact_id: UUID, fmt: str, data: bytes
 ) -> str:
-    """Store generated PDF/DOCX in S3 if configured, else local private artifacts folder."""
+    """Persist generated PDF/DOCX to local private store and S3 when available."""
     object_key = f"artifacts/{profile_id}/{artifact_id}.{fmt}"
+    local_dir = os.path.join(".local_artifacts", str(profile_id))
+    os.makedirs(local_dir, exist_ok=True)
+    with open(os.path.join(local_dir, f"{artifact_id}.{fmt}"), "wb") as f:
+        f.write(data)
+
     bucket = os.getenv("RESUME_BUCKET")
     if bucket:
         try:
             from hiristai_database.storage import create_storage_client
 
             client = create_storage_client(os.environ)
-            ctype = "application/pdf" if fmt == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ctype = (
+                "application/pdf"
+                if fmt == "pdf"
+                else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            )
             client.put_object(Bucket=bucket, Key=object_key, Body=data, ContentType=ctype)
-            return object_key
         except (BotoCoreError, ClientError, ImportError, OSError, RuntimeError, ValueError) as exc:
-            logger.warning("S3 upload fallback to local store: %s", type(exc).__name__)
-    local_dir = os.path.join(".local_artifacts", str(profile_id))
-    os.makedirs(local_dir, exist_ok=True)
-    with open(os.path.join(local_dir, f"{artifact_id}.{fmt}"), "wb") as f:
-        f.write(data)
+            logger.warning("S3 upload skipped (local private store active): %s", type(exc).__name__)
     return object_key
 
 
 def read_artifact_bytes(artifact: DocumentArtifact) -> bytes:
-    bucket = os.getenv("RESUME_BUCKET")
-    local_path = os.path.join(".local_artifacts", str(artifact.profile_id), f"{artifact.id}.{artifact.format}")
+    local_path = os.path.join(
+        ".local_artifacts", str(artifact.profile_id), f"{artifact.id}.{artifact.format}"
+    )
     if os.path.exists(local_path):
         with open(local_path, "rb") as f:
             return f.read()
+    bucket = os.getenv("RESUME_BUCKET")
     if bucket:
-        from hiristai_database.storage import create_storage_client
+        try:
+            from hiristai_database.storage import create_storage_client
 
-        client = create_storage_client(os.environ)
-        obj = client.get_object(Bucket=bucket, Key=artifact.object_key)
-        return obj["Body"].read()
+            client = create_storage_client(os.environ)
+            obj = client.get_object(Bucket=bucket, Key=artifact.object_key)
+            data = obj["Body"].read()
+            os.makedirs(os.path.dirname(local_path), exist_ok=True)
+            with open(local_path, "wb") as f:
+                f.write(data)
+            return data
+        except (BotoCoreError, ClientError, ImportError, OSError, RuntimeError, ValueError) as exc:
+            logger.warning("S3 read failed (%s) for artifact %s", type(exc).__name__, artifact.id)
     raise HTTPException(404, "Artifact bytes not found.")
 
 
@@ -747,6 +760,12 @@ def export_resume(
     )
     db.add(art)
     db.flush()
+    try:
+        from hirest_workers.tasks.resumes import verify_exported_artifact
+
+        verify_exported_artifact.apply_async(args=(str(art.id),), queue="resume")
+    except (ImportError, OSError, RuntimeError):
+        pass
     return DocumentArtifactView(
         id=art.id,
         document_type=art.document_type,
@@ -930,6 +949,12 @@ def export_cover_letter_pdf(db: Session, clerk_id: str, cl_id: UUID) -> Document
     )
     db.add(art)
     db.flush()
+    try:
+        from hirest_workers.tasks.resumes import verify_exported_artifact
+
+        verify_exported_artifact.apply_async(args=(str(art.id),), queue="resume")
+    except (ImportError, OSError, RuntimeError):
+        pass
     return DocumentArtifactView(
         id=art.id,
         document_type=art.document_type,

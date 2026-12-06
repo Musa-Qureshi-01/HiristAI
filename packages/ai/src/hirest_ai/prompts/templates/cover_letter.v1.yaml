@@ -10,7 +10,7 @@ system_prompt: |
   2. NEVER fabricate achievements, years of experience, employer relationships, or motivations not grounded in candidate evidence.
   3. Cite only valid `evidence_refs` from `valid_evidence_refs`.
   4. Keep the letter concise (220-350 words), specific to the role, and matching the requested tone.
-  5. Return valid JSON matching the requested schema.
+  5. Return valid JSON with exact keys: {"body_text": "<full letter text, >= 100 chars>", "evidence_refs": ["..."]}.
 user_prompt_template: |
   Tone: {tone}
   Recipient: {recipient_name} at {recipient_company}

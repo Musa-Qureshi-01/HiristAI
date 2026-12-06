@@ -227,7 +227,21 @@ def test_resume_studio_lifecycle_concurrency_export_and_idor(db_sessions) -> Non
     cl_pdf = client_a.post(f"/cover-letters/{cl_id}/export")
     assert cl_pdf.status_code == 200
 
-    # 7. IDOR isolation
+    # 7. TASK-08 facade returns approved package & blocks unowned access
+    from src.modules.resumes.facade import (
+        get_approved_cover_letter,
+        get_approved_resume_package,
+    )
+
+    with db_sessions.begin() as db:
+        pkg = get_approved_resume_package(db, profile_id=p1.id, resume_id=uuid.UUID(rid))
+        assert pkg is not None
+        assert pkg.version_id == uuid.UUID(new_ver_id)
+        assert len(pkg.artifacts) >= 2
+        assert get_approved_resume_package(db, profile_id=p2.id, resume_id=uuid.UUID(rid)) is None
+        assert get_approved_cover_letter(db, profile_id=p1.id, cover_letter_id=uuid.UUID(cl_id)) is None
+
+    # 8. IDOR isolation
     assert client_b.get(f"/{rid}").status_code == 404
     assert client_b.get(f"/artifacts/{docx_art.json()['id']}/download").status_code == 404
     assert client_b.get(f"/cover-letters/{cl_id}").status_code == 404

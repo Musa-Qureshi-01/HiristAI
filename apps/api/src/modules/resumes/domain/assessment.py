@@ -131,12 +131,16 @@ def assess_resume_ats(
         skills_coverage = None
 
     if job_description:
-        jd_tokens = {
-            tok
-            for tok in re.findall(r"[a-zA-Z][a-zA-Z0-9+#.-]{2,}", job_description.lower())
-            if tok not in {"and", "the", "with", "for", "you", "our", "that", "this", "will", "are", "from"}
+        stopwords = {
+            "and", "the", "with", "for", "you", "our", "that", "this", "will", "are", "from",
+            "have", "has", "your", "about", "who", "what", "when", "where", "how", "can", "all",
+            "more", "work", "team", "role", "join", "including", "such", "their", "they", "them",
         }
-        top_tokens = sorted(jd_tokens)[:30]
+        freq: dict[str, int] = {}
+        for tok in re.findall(r"[a-zA-Z][a-zA-Z0-9+#.-]{2,}", job_description.lower()):
+            if tok not in stopwords:
+                freq[tok] = freq.get(tok, 0) + 1
+        top_tokens = [k for k, _ in sorted(freq.items(), key=lambda kv: (-kv[1], kv[0]))[:25]]
         if top_tokens:
             hits = sum(1 for tok in top_tokens if tok in low_text)
             keyword_coverage: float | None = round(hits / len(top_tokens), 4)

@@ -48,6 +48,7 @@ export function ResumeStudio() {
   const [coverLetter, setCoverLetter] = useState<CoverLetter | null>(null);
   const [undoStack, setUndoStack] = useState<Record<string, any>[]>([]);
   const [redoStack, setRedoStack] = useState<Record<string, any>[]>([]);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -181,7 +182,17 @@ export function ResumeStudio() {
       ...active,
       current_version: { ...active.current_version, content_json: next },
     });
+    setDirty(true);
   }
+
+  useEffect(() => {
+    if (!dirty || !active?.current_version || busy !== null) return;
+    const t = setTimeout(() => {
+      setDirty(false);
+      void savePatch(active.current_version!.content_json);
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [dirty, active, busy]);
 
   async function handleUndo() {
     if (!active?.current_version || undoStack.length === 0) return;
@@ -453,6 +464,112 @@ export function ResumeStudio() {
                     );
                   })}
                 </div>
+              </div>
+            </div>
+
+            {/* Typography, Spacing & Section Order */}
+            <div className="grid gap-3 rounded-xl border border-border bg-background/50 p-3 text-xs sm:grid-cols-4">
+              <label className="space-y-1 text-muted-foreground">
+                Font size (pt)
+                <input
+                  type="number"
+                  min={8}
+                  max={14}
+                  className="w-full rounded border border-border bg-background px-2 py-1 text-foreground"
+                  value={content?.metadata?.typography?.body?.fontSize ?? 10}
+                  onChange={(e) =>
+                    mutateContent((d) => {
+                      d.metadata = d.metadata ?? {};
+                      d.metadata.typography = d.metadata.typography ?? { body: {}, heading: {} };
+                      d.metadata.typography.body = {
+                        ...d.metadata.typography.body,
+                        fontSize: Number(e.target.value) || 10,
+                      };
+                    })
+                  }
+                />
+              </label>
+              <label className="space-y-1 text-muted-foreground">
+                Line height
+                <input
+                  type="number"
+                  step={0.1}
+                  min={1.1}
+                  max={2.0}
+                  className="w-full rounded border border-border bg-background px-2 py-1 text-foreground"
+                  value={content?.metadata?.typography?.body?.lineHeight ?? 1.5}
+                  onChange={(e) =>
+                    mutateContent((d) => {
+                      d.metadata = d.metadata ?? {};
+                      d.metadata.typography = d.metadata.typography ?? { body: {}, heading: {} };
+                      d.metadata.typography.body = {
+                        ...d.metadata.typography.body,
+                        lineHeight: Number(e.target.value) || 1.5,
+                      };
+                    })
+                  }
+                />
+              </label>
+              <label className="space-y-1 text-muted-foreground">
+                Margin X (mm)
+                <input
+                  type="number"
+                  min={6}
+                  max={28}
+                  className="w-full rounded border border-border bg-background px-2 py-1 text-foreground"
+                  value={content?.metadata?.page?.marginX ?? 14}
+                  onChange={(e) =>
+                    mutateContent((d) => {
+                      d.metadata = d.metadata ?? {};
+                      d.metadata.page = { ...d.metadata.page, marginX: Number(e.target.value) || 14 };
+                    })
+                  }
+                />
+              </label>
+              <label className="space-y-1 text-muted-foreground">
+                Margin Y (mm)
+                <input
+                  type="number"
+                  min={6}
+                  max={28}
+                  className="w-full rounded border border-border bg-background px-2 py-1 text-foreground"
+                  value={content?.metadata?.page?.marginY ?? 12}
+                  onChange={(e) =>
+                    mutateContent((d) => {
+                      d.metadata = d.metadata ?? {};
+                      d.metadata.page = { ...d.metadata.page, marginY: Number(e.target.value) || 12 };
+                    })
+                  }
+                />
+              </label>
+              <div className="col-span-full flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="font-medium text-muted-foreground">Section order:</span>
+                {((content?.metadata?.layout?.pages?.[0]?.main as string[]) ?? [
+                  "summary",
+                  "experience",
+                  "education",
+                  "projects",
+                ]).map((sec, idx, arr) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() =>
+                      mutateContent((d) => {
+                        const page = d.metadata?.layout?.pages?.[0];
+                        if (!page?.main || idx === 0) return;
+                        const copy = [...page.main];
+                        [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                        page.main = copy;
+                      })
+                    }
+                    className="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-secondary/50 disabled:opacity-50"
+                    title="Move section earlier"
+                  >
+                    {idx > 0 ? "← " : ""}
+                    {sec}
+                  </button>
+                ))}
               </div>
             </div>
 
