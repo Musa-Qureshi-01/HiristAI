@@ -107,3 +107,14 @@ from .matching_models import (  # noqa: E402, F401
     RecommendationFeedback,
     SkillTaxonomyEntry,
 )
+from .resume_models import (  # noqa: E402, F401
+    CoverLetter,
+    CoverLetterVersion,
+    DocumentArtifact,
+    Resume,
+    ResumeAssessment,
+    ResumeSuggestion,
+    ResumeTemplate,
+    ResumeVersion,
+    TailoringRun,
+)

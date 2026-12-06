@@ -1,0 +1,16 @@
+{
+  "name": "@reactive-resume/fonts",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./sources": "./src/sources.ts",
+    "./files": "./src/files.ts"
+  },
+  "scripts": {},
+  "dependencies": {
+    "@reactive-resume/utils": "*",
+    "fflate": "^0.8.3"
+  }
+}

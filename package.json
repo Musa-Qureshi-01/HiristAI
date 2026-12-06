@@ -35,7 +35,8 @@
   },
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "packages/resume-renderer/vendor/*"
   ],
   "dependencies": {
     "@clerk/express": "^2.1.96",

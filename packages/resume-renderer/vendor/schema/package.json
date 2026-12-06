@@ -1,0 +1,28 @@
+{
+  "name": "@reactive-resume/schema",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./ai-usage": "./src/ai-usage.ts",
+    "./application-answers": "./src/application-answers.ts",
+    "./career-disclosure": "./src/career-disclosure.ts",
+    "./career-schedule": "./src/career-schedule.ts",
+    "./career-offer": "./src/career-offer.ts",
+    "./career-starters": "./src/career-starters.ts",
+    "./career-practice": "./src/career-practice.ts",
+    "./career": "./src/career.ts",
+    "./cover-letter/data": "./src/cover-letter/data.ts",
+    "./applications/*": "./src/applications/*.ts",
+    "./icons": "./src/icons.ts",
+    "./resume/stylesheet": "./src/resume/stylesheet.ts",
+    "./resume/*": "./src/resume/*.ts",
+    "./templates": "./src/templates.ts",
+    "./application-profile": "./src/application-profile.ts"
+  },
+  "scripts": {},
+  "dependencies": {
+    "@reactive-resume/utils": "*",
+    "zod": "^4.6.7"
+  }
+}

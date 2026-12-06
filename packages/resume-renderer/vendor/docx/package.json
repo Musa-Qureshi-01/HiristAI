@@ -1,0 +1,17 @@
+{
+  "name": "@reactive-resume/docx",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {},
+  "dependencies": {
+    "@reactive-resume/resume": "*",
+    "@reactive-resume/schema": "*",
+    "@reactive-resume/utils": "*",
+    "docx": "^9.16.2",
+    "node-html-parser": "^9.0.7"
+  }
+}

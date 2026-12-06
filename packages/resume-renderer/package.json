@@ -1,0 +1,23 @@
+{
+  "name": "@hiristai/resume-renderer",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./vendor/schema/src/resume/data.ts",
+    "./default": "./vendor/schema/src/resume/default.ts",
+    "./templates": "./vendor/schema/src/templates.ts",
+    "./cover-letter": "./vendor/schema/src/cover-letter/data.ts",
+    "./pdf": "./vendor/pdf/src/server.tsx",
+    "./docx": "./vendor/docx/src/index.ts"
+  },
+  "dependencies": {
+    "@reactive-resume/docx": "*",
+    "@reactive-resume/fonts": "*",
+    "@reactive-resume/pdf": "*",
+    "@reactive-resume/resume": "*",
+    "@reactive-resume/schema": "*",
+    "@reactive-resume/utils": "*"
+  }
+}
