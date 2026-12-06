@@ -86,6 +86,18 @@ class ResumeParse(Base):
     result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
+from .application_models import (  # noqa: E402, F401
+    Application,
+    ApplicationAnswer,
+    ApplicationApproval,
+    ApplicationDocument,
+    ApplicationEvent,
+    ApplicationQuestion,
+    ApplicationRun,
+    ApplicationVersion,
+    CandidateAnswerBank,
+    SubmissionReceipt,
+)
 from .job_models import (  # noqa: E402, F401
     Company,
     DiscoveryRun,
