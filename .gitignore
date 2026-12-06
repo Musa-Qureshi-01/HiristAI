@@ -38,3 +38,7 @@ yarn-error.log*
 *.pem
 
 .local_artifacts/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
