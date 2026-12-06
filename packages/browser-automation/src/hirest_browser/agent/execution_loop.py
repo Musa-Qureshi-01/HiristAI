@@ -325,7 +325,7 @@ class RunPageOutcome:
     steps: int = 0
     tool_calls_count: int = 0
     tokens_used: int = 0
-    estimated_cost_usd: float = 0.0
+    estimated_cost_usd: float | None = None
     trace_summary: list[dict[str, Any]] = field(default_factory=list)
     proof_screenshot_b64: str = ""
 
@@ -348,7 +348,7 @@ def run_on_page(
     total_steps = 0
     total_calls = 0
     total_tokens = 0
-    total_cost = 0.0
+    total_cost: float | None = 0.0
     traces: list[dict[str, Any]] = []
     validation_feedback = ""
 
@@ -368,7 +368,10 @@ def run_on_page(
         total_steps += filled.steps
         total_calls += filled.tool_calls_count
         total_tokens += filled.usage.total_tokens
-        total_cost += filled.usage.estimated_cost_usd
+        if filled.usage.estimated_cost_usd is None or total_cost is None:
+            total_cost = None
+        else:
+            total_cost += filled.usage.estimated_cost_usd
         traces.extend(filled.trace_summary)
 
         if filled.status != "ready":

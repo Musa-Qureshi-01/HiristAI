@@ -33,6 +33,8 @@ class GatewayConfig(BaseSettings):
 
     max_tokens_per_call: int = Field(default=16384, ge=1)
     max_cost_usd_per_call: float = Field(default=0.25, ge=0.0)
+    allow_unknown_cost: bool = True
+    unknown_cost_token_cap: int = Field(default=8192, ge=1)
 
     def resolve_models(self, tier: ModelTier) -> tuple[str, list[str]]:
         """Return (primary_model, fallback_models) for the requested tier."""

@@ -9,7 +9,7 @@ description = "Workflow-first AI Gateway for Hirest AI powered by LiteLLM"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "litellm==1.63.14",
+    "litellm==1.108.25",
     "pydantic>=2.7.0",
     "pydantic-settings>=2.2.0",
     "python-dotenv>=1.0.1",

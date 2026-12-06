@@ -17,19 +17,27 @@ class ModelTier(StrEnum):
 
 
 class TokenUsage(BaseModel):
-    """Token and cost accounting for a single AI execution."""
+    """Token and cost accounting for a single AI execution (`None` = unknown pricing)."""
 
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
-    estimated_cost_usd: float = 0.0
+    estimated_cost_usd: float | None = None
 
     def __add__(self, other: TokenUsage) -> TokenUsage:
+        if self.total_tokens == 0 and self.estimated_cost_usd is None:
+            combined_cost = other.estimated_cost_usd
+        elif other.total_tokens == 0 and other.estimated_cost_usd is None:
+            combined_cost = self.estimated_cost_usd
+        elif self.estimated_cost_usd is not None and other.estimated_cost_usd is not None:
+            combined_cost = self.estimated_cost_usd + other.estimated_cost_usd
+        else:
+            combined_cost = None
         return TokenUsage(
             prompt_tokens=self.prompt_tokens + other.prompt_tokens,
             completion_tokens=self.completion_tokens + other.completion_tokens,
             total_tokens=self.total_tokens + other.total_tokens,
-            estimated_cost_usd=self.estimated_cost_usd + other.estimated_cost_usd,
+            estimated_cost_usd=combined_cost,
         )
 
 

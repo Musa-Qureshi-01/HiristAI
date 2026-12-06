@@ -181,10 +181,12 @@ class LiteLLMAdapter(LLMClient):
         completion_tokens = int(getattr(raw_usage, "completion_tokens", 0) or 0)
         total_tokens = int(getattr(raw_usage, "total_tokens", 0) or (prompt_tokens + completion_tokens))
 
+        cost_usd: float | None
         try:
-            cost_usd = float(litellm.completion_cost(completion_response=response) or 0.0)
+            raw_cost = litellm.completion_cost(completion_response=response)
+            cost_usd = float(raw_cost) if raw_cost is not None else None
         except Exception:
-            cost_usd = 0.0
+            cost_usd = None
 
         return RawCompletion(
             content=content,

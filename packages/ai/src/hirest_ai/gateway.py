@@ -122,6 +122,8 @@ class AIGateway:
             usage,
             max_tokens=self.config.max_tokens_per_call,
             max_cost_usd=self.config.max_cost_usd_per_call,
+            allow_unknown_cost=self.config.allow_unknown_cost,
+            unknown_cost_token_cap=self.config.unknown_cost_token_cap,
         )
 
     def _try_parse_structured(

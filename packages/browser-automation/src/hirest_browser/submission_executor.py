@@ -35,7 +35,7 @@ class SubmissionResult:
     agent_steps: int = 0
     tool_calls_count: int = 0
     tokens_used: int = 0
-    estimated_cost_usd: float = 0.0
+    estimated_cost_usd: float | None = None
     trace_summary: list[dict[str, Any]] = field(default_factory=list)
     proof_screenshot_b64: str = ""
 

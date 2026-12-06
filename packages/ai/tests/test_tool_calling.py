@@ -122,3 +122,32 @@ def test_extract_retry_after_and_rate_limit_mapping(monkeypatch):
     with pytest.raises(RateLimitError) as caught:
         adapter.complete(AIRequest(model="groq/qwen/qwen3.8-27b", messages=[{"role": "user", "content": "x"}]))
     assert caught.value.retry_after_seconds == 2.5
+
+
+def test_unknown_cost_reports_none_and_enforces_failsafe_budget(monkeypatch):
+    from hirest_ai.policies import enforce_budget
+
+    monkeypatch.setattr(litellm, "completion_cost", lambda **_kw: (_ for _ in ()).throw(ValueError("unmapped")))
+    adapter = LiteLLMAdapter(num_retries=0)
+    fake_resp = SimpleNamespace(
+        model="groq/qwen/qwen3.8-27b",
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="ok", tool_calls=None))],
+        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+    )
+    parsed = adapter._parse_response(fake_resp, "groq/qwen/qwen3.8-27b", 0.0)
+    assert parsed.usage.estimated_cost_usd is None
+
+    combined = TokenUsage(total_tokens=10, estimated_cost_usd=0.01) + parsed.usage
+    assert combined.estimated_cost_usd is None
+
+    with pytest.raises(BudgetExceededError):
+        enforce_budget(parsed.usage, max_tokens=100, max_cost_usd=0.25, allow_unknown_cost=False)
+
+    with pytest.raises(BudgetExceededError):
+        enforce_budget(
+            TokenUsage(total_tokens=500, estimated_cost_usd=None),
+            max_tokens=1000,
+            max_cost_usd=0.25,
+            allow_unknown_cost=True,
+            unknown_cost_token_cap=200,
+        )
