@@ -323,7 +323,11 @@ export function ApplicationsWorkspace() {
                 </span>
               </label>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={handleApprove} disabled={!declared || busy !== null}>
+                <Button
+                  size="sm"
+                  onClick={handleApprove}
+                  disabled={!declared || active.status !== "AWAITING_APPROVAL" || busy !== null}
+                >
                   Approve Payload
                 </Button>
                 <Button
