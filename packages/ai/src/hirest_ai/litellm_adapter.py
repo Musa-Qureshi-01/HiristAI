@@ -10,6 +10,7 @@ import litellm
 
 from hirest_ai.contracts import (
     AIRequest,
+    EmbeddingResponse,
     LLMClient,
     ProviderError,
     RawCompletion,
@@ -98,5 +99,57 @@ class LiteLLMAdapter(LLMClient):
                 total_tokens=total_tokens,
                 estimated_cost_usd=cost_usd,
             ),
+            latency_ms=latency_ms,
+        )
+
+    def embed(
+        self,
+        texts: list[str],
+        *,
+        model: str,
+        timeout_seconds: float = 30.0,
+    ) -> EmbeddingResponse:
+        started = time.perf_counter()
+        try:
+            response = litellm.embedding(model=model, input=texts, timeout=timeout_seconds)
+        except Exception as exc:
+            safe_msg = redact_sensitive_text(str(exc))
+            logger.warning("LiteLLM embedding failed for %s: %s", model, safe_msg)
+            raise ProviderError(f"LiteLLM embedding failed: {safe_msg}") from exc
+        return self._parse_embedding(response, model, started)
+
+    async def aembed(
+        self,
+        texts: list[str],
+        *,
+        model: str,
+        timeout_seconds: float = 30.0,
+    ) -> EmbeddingResponse:
+        started = time.perf_counter()
+        try:
+            response = await litellm.aembedding(model=model, input=texts, timeout=timeout_seconds)
+        except Exception as exc:
+            safe_msg = redact_sensitive_text(str(exc))
+            logger.warning("LiteLLM aembedding failed for %s: %s", model, safe_msg)
+            raise ProviderError(f"LiteLLM aembedding failed: {safe_msg}") from exc
+        return self._parse_embedding(response, model, started)
+
+    def _parse_embedding(
+        self,
+        response: Any,
+        requested_model: str,
+        started: float,
+    ) -> EmbeddingResponse:
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        vectors = [list(item["embedding"]) for item in response.data]
+        dims = len(vectors[0]) if vectors else 0
+        raw_usage = getattr(response, "usage", None)
+        prompt_tokens = int(getattr(raw_usage, "prompt_tokens", 0) or 0)
+        total_tokens = int(getattr(raw_usage, "total_tokens", prompt_tokens) or prompt_tokens)
+        return EmbeddingResponse(
+            vectors=vectors,
+            model_used=getattr(response, "model", None) or requested_model,
+            dimensions=dims,
+            usage=TokenUsage(prompt_tokens=prompt_tokens, total_tokens=total_tokens),
             latency_ms=latency_ms,
         )

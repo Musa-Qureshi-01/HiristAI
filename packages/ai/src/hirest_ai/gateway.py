@@ -13,6 +13,7 @@ from hirest_ai.config import GatewayConfig
 from hirest_ai.contracts import (
     AIRequest,
     AIResponse,
+    EmbeddingResponse,
     LLMClient,
     ModelTier,
     RawCompletion,
@@ -333,3 +334,21 @@ class AIGateway:
             response_schema=response_schema,
             tier=tier or ModelTier(template.recommended_tier),
         )
+
+    def embed(self, texts: list[str], *, model: str | None = None) -> EmbeddingResponse:
+        """Generate vector embeddings using the configured embedding model."""
+        if not texts:
+            return EmbeddingResponse(vectors=[], model_used=model or self.config.embedding_model, dimensions=0)
+        chosen = model or self.config.embedding_model
+        res = self.client.embed(texts, model=chosen, timeout_seconds=self.config.timeout_seconds)
+        self._check_budget(res.usage)
+        return res
+
+    async def aembed(self, texts: list[str], *, model: str | None = None) -> EmbeddingResponse:
+        """Asynchronously generate vector embeddings using the configured embedding model."""
+        if not texts:
+            return EmbeddingResponse(vectors=[], model_used=model or self.config.embedding_model, dimensions=0)
+        chosen = model or self.config.embedding_model
+        res = await self.client.aembed(texts, model=chosen, timeout_seconds=self.config.timeout_seconds)
+        self._check_budget(res.usage)
+        return res

@@ -7,8 +7,9 @@ import re
 from hirest_ai.contracts import BudgetExceededError, TokenUsage
 
 _SECRET_PATTERNS = [
-    re.compile(r"\b(?:gsk_|sk-|AIza)[A-Za-z0-9_\-]{12,}\b"),
+    re.compile(r"\b(?:gsk_|sk-|AIza|AQ\.)[A-Za-z0-9_.\-]{12,}\b"),
     re.compile(r"(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*\S+"),
+    re.compile(r"(?i)([?&](?:key|api_key|token)=)[^&\s]+"),
 ]
 _EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
 

@@ -95,3 +95,15 @@ from .job_models import (  # noqa: E402, F401
     JobVerificationLog,
     OutboxEvent,
 )
+from .matching_models import (  # noqa: E402, F401
+    CandidateContextVersion,
+    CandidateEmbedding,
+    CandidateEvidence,
+    CandidatePreferences,
+    JobEmbedding,
+    MatchEvaluation,
+    MatchingRun,
+    Recommendation,
+    RecommendationFeedback,
+    SkillTaxonomyEntry,
+)

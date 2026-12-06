@@ -21,6 +21,7 @@ class GatewayConfig(BaseSettings):
     fast_model: str = "groq/openai/gpt-oss-20b"
     standard_model: str = "groq/qwen/qwen3.8-27b"
     strong_model: str = "groq/openai/gpt-oss-120b"
+    embedding_model: str = "gemini/gemini-embedding-001"
 
     fast_fallbacks: list[str] = Field(default_factory=lambda: ["groq/qwen/qwen3.8-27b"])
     standard_fallbacks: list[str] = Field(default_factory=lambda: ["groq/openai/gpt-oss-20b"])

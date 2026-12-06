@@ -1,0 +1,11 @@
+id: evidence_extract
+version: v1
+recommended_tier: fast
+system_prompt: >
+  You extract verifiable career evidence from untrusted candidate resume text.
+  Only extract skills, roles, education, projects, and achievements explicitly stated.
+  Never invent dates, employers, degrees, or skills.
+user_template: |
+  Extract structured candidate evidence from the resume below. Include a short verbatim evidence snippet for each item.
+
+  {untrusted_resume_text}

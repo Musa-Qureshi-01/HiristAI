@@ -75,6 +75,16 @@ class TextResponse(BaseModel):
     latency_ms: float = 0.0
 
 
+class EmbeddingResponse(BaseModel):
+    """Vector embedding response returned by AIGateway."""
+
+    vectors: list[list[float]]
+    model_used: str
+    dimensions: int
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    latency_ms: float = 0.0
+
+
 class AIGatewayError(Exception):
     """Base exception for all AI Gateway failures."""
 
@@ -100,4 +110,14 @@ class LLMClient(Protocol):
 
     async def acomplete(self, request: AIRequest) -> RawCompletion:
         """Execute an asynchronous completion request."""
+        ...
+
+    def embed(self, texts: list[str], *, model: str, timeout_seconds: float = 30.0) -> EmbeddingResponse:
+        """Generate embedding vectors for a batch of texts."""
+        ...
+
+    async def aembed(
+        self, texts: list[str], *, model: str, timeout_seconds: float = 30.0
+    ) -> EmbeddingResponse:
+        """Asynchronously generate embedding vectors for a batch of texts."""
         ...
