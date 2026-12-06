@@ -31,7 +31,7 @@ class GatewayConfig(BaseSettings):
     provider_retries: int = Field(default=1, ge=0, le=3)
     max_revisions: int = Field(default=2, ge=0, le=2)
 
-    max_tokens_per_call: int = Field(default=4096, ge=1)
+    max_tokens_per_call: int = Field(default=16384, ge=1)
     max_cost_usd_per_call: float = Field(default=0.25, ge=0.0)
 
     def resolve_models(self, tier: ModelTier) -> tuple[str, list[str]]:

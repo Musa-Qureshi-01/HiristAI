@@ -95,11 +95,13 @@ class AIGateway:
     def _build_request(
         self,
         *,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         tier: ModelTier,
         temperature: float,
         max_tokens: int | None,
         json_mode: bool,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
     ) -> AIRequest:
         primary, fallbacks = self.config.resolve_models(tier)
         token_cap = min(max_tokens or self.config.max_tokens_per_call, self.config.max_tokens_per_call)
@@ -111,6 +113,8 @@ class AIGateway:
             max_tokens=token_cap,
             timeout_seconds=self.config.timeout_seconds,
             json_mode=json_mode,
+            tools=tools,
+            tool_choice=tool_choice,
         )
 
     def _check_budget(self, usage: TokenUsage) -> None:
@@ -298,6 +302,54 @@ class AIGateway:
         raise ValidationRevisionExhaustedError(
             f"Failed {response_schema.__name__} validation after {max_attempts} attempts: {last_error}"
         )
+
+    def run_tools_turn(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tier: ModelTier = ModelTier.STANDARD,
+        tool_choice: str | dict[str, Any] | None = "auto",
+        temperature: float = 0.1,
+        max_tokens: int | None = None,
+    ) -> RawCompletion:
+        """Run a single synchronous tool-calling turn with budget enforcement."""
+        request = self._build_request(
+            messages=messages,
+            tier=tier,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            json_mode=False,
+            tools=tools,
+            tool_choice=tool_choice,
+        )
+        raw = self.client.complete(request)
+        self._check_budget(raw.usage)
+        return raw
+
+    async def arun_tools_turn(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tier: ModelTier = ModelTier.STANDARD,
+        tool_choice: str | dict[str, Any] | None = "auto",
+        temperature: float = 0.1,
+        max_tokens: int | None = None,
+    ) -> RawCompletion:
+        """Run a single asynchronous tool-calling turn with budget enforcement."""
+        request = self._build_request(
+            messages=messages,
+            tier=tier,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            json_mode=False,
+            tools=tools,
+            tool_choice=tool_choice,
+        )
+        raw = await self.client.acomplete(request)
+        self._check_budget(raw.usage)
+        return raw
 
     def run_prompt(
         self,

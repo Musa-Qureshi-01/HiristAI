@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -33,16 +33,26 @@ class TokenUsage(BaseModel):
         )
 
 
+class ToolCall(BaseModel):
+    """Normalized tool/function call emitted by an LLM provider."""
+
+    id: str
+    name: str
+    arguments_json: str = "{}"
+
+
 class AIRequest(BaseModel):
     """Provider-agnostic request sent to an LLMClient adapter."""
 
     model: str
     fallbacks: list[str] = Field(default_factory=list)
-    messages: list[dict[str, str]]
+    messages: list[dict[str, Any]]
     temperature: float = 0.1
     max_tokens: int = 1024
     timeout_seconds: float = 30.0
     json_mode: bool = False
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
 
 
 class RawCompletion(BaseModel):
@@ -52,6 +62,8 @@ class RawCompletion(BaseModel):
     model_used: str
     usage: TokenUsage = Field(default_factory=TokenUsage)
     latency_ms: float = 0.0
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    finish_reason: str | None = None
 
 
 class AIResponse[T: BaseModel](BaseModel):
@@ -91,6 +103,14 @@ class AIGatewayError(Exception):
 
 class ProviderError(AIGatewayError):
     """Raised when the underlying LLM provider fails after retries/fallbacks."""
+
+
+class RateLimitError(ProviderError):
+    """Raised when the LLM provider throttles requests (HTTP 429)."""
+
+    def __init__(self, message: str, *, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
 
 
 class BudgetExceededError(AIGatewayError):

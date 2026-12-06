@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 
 _DEFAULT_TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -15,9 +15,9 @@ class PromptTemplate(BaseModel):
 
     id: str
     version: str
-    recommended_tier: str = "fast"
+    recommended_tier: str = Field(default="fast", validation_alias=AliasChoices("recommended_tier", "tier"))
     system_prompt: str
-    user_template: str
+    user_template: str = Field(validation_alias=AliasChoices("user_template", "user_prompt_template"))
 
     def render(self, **variables: object) -> str:
         """Render the user template with required variables."""
