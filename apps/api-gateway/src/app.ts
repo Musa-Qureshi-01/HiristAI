@@ -17,6 +17,7 @@ import { registerClerkWebhookRoute } from "./routes/clerk-webhook-route.js";
 import { registerGatewayRoutes } from "./routes/gateway-routes.js";
 import { registerHealthRoutes } from "./routes/health-routes.js";
 import { registerInternalJwksRoute } from "./routes/internal-jwks-route.js";
+import { registerOAuthCallbackRoute } from "./routes/oauth-callback-route.js";
 
 export type GatewayDependencies = {
   clerkSessionMiddleware?: express.RequestHandler;
@@ -48,6 +49,7 @@ export function createGatewayApp(
     config,
     new CoreWebhookForwarder(config, internalJwtSigner),
   );
+  registerOAuthCallbackRoute(application, config, internalJwtSigner);
   application.use("/api/v1", clerkSessionMiddleware);
   registerGatewayRoutes(
     application,

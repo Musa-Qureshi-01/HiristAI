@@ -44,6 +44,7 @@ def create_celery_app(config: WorkerConfig | None = None) -> Celery:
             "hirest_workers.tasks.matching",
             "hirest_workers.tasks.resumes",
             "hirest_workers.tasks.applications",
+            "hirest_workers.tasks.integrations",
             "hirest_workers.tasks.scheduled",
         ],
     )
