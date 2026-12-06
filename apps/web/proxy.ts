@@ -22,6 +22,8 @@ export const config = {
     "/profile-setup",
     "/dashboard",
     "/jobs/:path*",
+    "/resumes",
+    "/resumes/:path*",
     "/__clerk/:path*",
   ],
 };

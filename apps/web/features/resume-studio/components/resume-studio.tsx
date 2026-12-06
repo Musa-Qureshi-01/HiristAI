@@ -1,0 +1,722 @@
+"use client";
+
+import { useAuth } from "@clerk/nextjs";
+import { useCallback, useEffect, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  applyTailoringRunUrl,
+  assessResumeUrl,
+  coverLetterDetailUrl,
+  coverLettersUrl,
+  downloadArtifactUrl,
+  exportCoverLetterUrl,
+  exportResumeUrl,
+  importMasterResumeUrl,
+  patchSuggestionUrl,
+  recommendationsForTailorUrl,
+  restoreVersionUrl,
+  resumeDetailUrl,
+  resumesListUrl,
+  resumeTemplatesUrl,
+  resumeVersionsUrl,
+  tailorResumeUrl,
+  approveVersionUrl,
+} from "../api/client";
+import type {
+  AssessmentResult,
+  CoverLetter,
+  DocumentArtifact,
+  ResumeDetail,
+  ResumeListItem,
+  ResumeTemplateItem,
+  ResumeVersion,
+  TailoringRun,
+} from "../types";
+
+export function ResumeStudio() {
+  const { getToken } = useAuth();
+  const [resumes, setResumes] = useState<ResumeListItem[]>([]);
+  const [templates, setTemplates] = useState<ResumeTemplateItem[]>([]);
+  const [active, setActive] = useState<ResumeDetail | null>(null);
+  const [versions, setVersions] = useState<ResumeVersion[]>([]);
+  const [jobs, setJobs] = useState<{ job_id: string; title: string; company_name: string }[]>([]);
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [tailorRun, setTailorRun] = useState<TailoringRun | null>(null);
+  const [assessment, setAssessment] = useState<AssessmentResult | null>(null);
+  const [artifact, setArtifact] = useState<DocumentArtifact | null>(null);
+  const [coverLetter, setCoverLetter] = useState<CoverLetter | null>(null);
+  const [undoStack, setUndoStack] = useState<Record<string, any>[]>([]);
+  const [redoStack, setRedoStack] = useState<Record<string, any>[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const authFetch = useCallback(
+    async (url: string, init?: RequestInit) => {
+      const token = await getToken();
+      const headers = new Headers(init?.headers);
+      if (token) headers.set("Authorization", `Bearer ${token}`);
+      if (init?.body && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      return fetch(url, { ...init, headers });
+    },
+    [getToken],
+  );
+
+  const loadLibrary = useCallback(async () => {
+    const [rRes, tRes, jRes] = await Promise.all([
+      authFetch(resumesListUrl()),
+      authFetch(resumeTemplatesUrl()),
+      authFetch(recommendationsForTailorUrl()),
+    ]);
+    if (rRes.ok) {
+      const list = (await rRes.json()) as ResumeListItem[];
+      setResumes(list);
+      if (list[0] && !active) {
+        const dRes = await authFetch(resumeDetailUrl(list[0].id));
+        if (dRes.ok) setActive(await dRes.json());
+      }
+    }
+    if (tRes.ok) setTemplates(await tRes.json());
+    if (jRes.ok) {
+      const feed = await jRes.json();
+      const items = (feed.items ?? []) as { job_id: string; title: string; company_name: string }[];
+      setJobs(items);
+      if (items[0] && !selectedJobId) setSelectedJobId(items[0].job_id);
+    }
+  }, [active, authFetch, selectedJobId]);
+
+  useEffect(() => {
+    void loadLibrary();
+  }, [loadLibrary]);
+
+  const loadVersions = useCallback(
+    async (id: string) => {
+      const res = await authFetch(resumeVersionsUrl(id));
+      if (res.ok) setVersions(await res.json());
+    },
+    [authFetch],
+  );
+
+  useEffect(() => {
+    if (active?.id) void loadVersions(active.id);
+  }, [active?.id, loadVersions]);
+
+  async function selectResume(id: string) {
+    const res = await authFetch(resumeDetailUrl(id));
+    if (res.ok) {
+      setActive(await res.json());
+      setUndoStack([]);
+      setRedoStack([]);
+      setTailorRun(null);
+      setAssessment(null);
+    }
+  }
+
+  async function handleImportMaster() {
+    setBusy("import");
+    setStatusMsg(null);
+    const res = await authFetch(importMasterResumeUrl(), { method: "POST" });
+    if (res.ok) {
+      const created = (await res.json()) as ResumeDetail;
+      setActive(created);
+      await loadLibrary();
+      setStatusMsg("Imported Master Resume from parsed candidate evidence.");
+    } else {
+      setStatusMsg("Could not import Master Resume.");
+    }
+    setBusy(null);
+  }
+
+  async function handleCreateBlank() {
+    setBusy("create");
+    const res = await authFetch(resumesListUrl(), {
+      method: "POST",
+      body: JSON.stringify({ title: "New Tailored Resume", is_master: false, template_id: "onyx" }),
+    });
+    if (res.ok) {
+      setActive(await res.json());
+      await loadLibrary();
+    }
+    setBusy(null);
+  }
+
+  async function savePatch(
+    nextContent: Record<string, any>,
+    extra?: { template_id?: string; locked_sections?: string[]; title?: string },
+  ) {
+    if (!active) return;
+    setBusy("save");
+    const res = await authFetch(resumeDetailUrl(active.id), {
+      method: "PATCH",
+      body: JSON.stringify({
+        content_json: nextContent,
+        template_id: extra?.template_id,
+        locked_sections: extra?.locked_sections,
+        title: extra?.title,
+        expected_version_lock: active.version_lock,
+      }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()) as ResumeDetail;
+      setActive(updated);
+      await loadVersions(updated.id);
+      setStatusMsg(`Saved v${updated.current_version?.version_number ?? ""}`);
+    } else if (res.status === 409) {
+      setStatusMsg("Concurrent edit detected; reloaded latest version.");
+      await selectResume(active.id);
+    }
+    setBusy(null);
+  }
+
+  function mutateContent(updater: (draft: Record<string, any>) => void) {
+    if (!active?.current_version) return;
+    const prev = structuredClone(active.current_version.content_json);
+    const next = structuredClone(prev);
+    updater(next);
+    setUndoStack((s) => [...s.slice(-14), prev]);
+    setRedoStack([]);
+    setActive({
+      ...active,
+      current_version: { ...active.current_version, content_json: next },
+    });
+  }
+
+  async function handleUndo() {
+    if (!active?.current_version || undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    if (!prev) return;
+    setRedoStack((r) => [...r, active.current_version!.content_json]);
+    setUndoStack((s) => s.slice(0, -1));
+    await savePatch(prev);
+  }
+
+  async function handleRedo() {
+    if (!active?.current_version || redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    if (!next) return;
+    setUndoStack((u) => [...u, active.current_version!.content_json]);
+    setRedoStack((r) => r.slice(0, -1));
+    await savePatch(next);
+  }
+
+  async function handleTailor() {
+    if (!active || !selectedJobId) return;
+    setBusy("tailor");
+    setStatusMsg(null);
+    const res = await authFetch(tailorResumeUrl(active.id, true), {
+      method: "POST",
+      body: JSON.stringify({ job_id: selectedJobId }),
+    });
+    if (res.ok) {
+      setTailorRun(await res.json());
+      setStatusMsg("Tailoring suggestions ready for review.");
+    } else {
+      setStatusMsg("Tailoring failed. Check target job selection.");
+    }
+    setBusy(null);
+  }
+
+  async function handleSuggestionDecision(
+    sugId: string,
+    status: "accepted" | "rejected" | "edited",
+    editedText?: string,
+  ) {
+    const res = await authFetch(patchSuggestionUrl(sugId), {
+      method: "PATCH",
+      body: JSON.stringify({ status, edited_text: editedText }),
+    });
+    if (res.ok && tailorRun) {
+      const updated = await res.json();
+      setTailorRun({
+        ...tailorRun,
+        suggestions: tailorRun.suggestions.map((s) => (s.id === sugId ? updated : s)),
+      });
+    }
+  }
+
+  async function handleApplyTailoring(approve = false) {
+    if (!tailorRun) return;
+    setBusy("apply");
+    const res = await authFetch(applyTailoringRunUrl(tailorRun.id, approve), { method: "POST" });
+    if (res.ok) {
+      const updated = (await res.json()) as ResumeDetail;
+      setActive(updated);
+      await loadVersions(updated.id);
+      setStatusMsg(approve ? "Applied & approved new version." : "Created new tailored draft version.");
+    }
+    setBusy(null);
+  }
+
+  async function handleAssess() {
+    if (!active) return;
+    setBusy("assess");
+    const res = await authFetch(assessResumeUrl(active.id), {
+      method: "POST",
+      body: JSON.stringify({ job_id: selectedJobId || null }),
+    });
+    if (res.ok) setAssessment(await res.json());
+    setBusy(null);
+  }
+
+  async function handleExport(format: "pdf" | "docx") {
+    if (!active) return;
+    setBusy(`export-${format}`);
+    const res = await authFetch(exportResumeUrl(active.id), {
+      method: "POST",
+      body: JSON.stringify({ format }),
+    });
+    if (res.ok) {
+      const art = (await res.json()) as DocumentArtifact;
+      setArtifact(art);
+      const dl = await authFetch(downloadArtifactUrl(art.id));
+      if (dl.ok) {
+        const blob = await dl.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${active.title.toLowerCase().replace(/\s+/g, "-")}.${format}`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      setStatusMsg(`Exported ${format.toUpperCase()} (${art.size_bytes} bytes).`);
+    } else {
+      setStatusMsg(`Export ${format.toUpperCase()} failed (HTTP ${res.status}).`);
+    }
+    setBusy(null);
+  }
+
+  async function handleCoverLetter() {
+    if (!active) return;
+    setBusy("cover");
+    const res = await authFetch(coverLettersUrl(), {
+      method: "POST",
+      body: JSON.stringify({
+        title: `Cover Letter - ${active.title}`,
+        job_id: selectedJobId || null,
+        resume_id: active.id,
+        tone: "professional",
+      }),
+    });
+    if (res.ok) setCoverLetter(await res.json());
+    setBusy(null);
+  }
+
+  async function handleSaveCoverLetter(approve = false) {
+    if (!coverLetter) return;
+    setBusy("cover-save");
+    const res = await authFetch(coverLetterDetailUrl(coverLetter.id), {
+      method: "PATCH",
+      body: JSON.stringify({ body_text: coverLetter.body_text, approve }),
+    });
+    if (res.ok) setCoverLetter(await res.json());
+    setBusy(null);
+  }
+
+  async function handleExportCoverLetter() {
+    if (!coverLetter) return;
+    const res = await authFetch(exportCoverLetterUrl(coverLetter.id), { method: "POST" });
+    if (res.ok) {
+      const art = (await res.json()) as DocumentArtifact;
+      const dl = await authFetch(downloadArtifactUrl(art.id));
+      if (dl.ok) {
+        const blob = await dl.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `cover-letter.${art.format}`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+    }
+  }
+
+  const content = active?.current_version?.content_json;
+  const basics = content?.basics ?? {};
+  const summaryText = content?.summary?.content ?? "";
+  const skillItems: { id: string; name: string }[] = content?.sections?.skills?.items ?? [];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5">
+        <div>
+          <h2 className="text-xl font-semibold text-foreground">Resume &amp; Document Studio</h2>
+          <p className="text-sm text-muted-foreground">
+            Grounded editing, Reactive Resume templates, ATS alignment checks, cover letters, and PDF/DOCX export.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={handleImportMaster} disabled={busy !== null}>
+            {busy === "import" ? "Importing..." : "Import Master Resume"}
+          </Button>
+          <Button size="sm" onClick={handleCreateBlank} disabled={busy !== null}>
+            + New Resume
+          </Button>
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-xl border border-border bg-secondary/40 px-4 py-2 text-xs text-foreground">
+          {statusMsg}
+        </div>
+      )}
+
+      {/* Resume Library */}
+      {resumes.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {resumes.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => void selectResume(r.id)}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                active?.id === r.id
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-card text-foreground hover:bg-secondary/50"
+              }`}
+            >
+              {r.title} {r.is_master ? "· Master" : ""}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {active && content ? (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Left: Structured Editor & Intelligence Controls */}
+          <div className="space-y-5 rounded-2xl border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={handleUndo} disabled={undoStack.length === 0}>
+                  Undo
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleRedo} disabled={redoStack.length === 0}>
+                  Redo
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => void savePatch(content)}
+                  disabled={busy === "save"}
+                >
+                  {busy === "save" ? "Saving..." : "Save version"}
+                </Button>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => void handleExport("pdf")} disabled={busy !== null}>
+                  Export PDF
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => void handleExport("docx")} disabled={busy !== null}>
+                  Export DOCX
+                </Button>
+              </div>
+            </div>
+
+            {/* Template & Locked Sections */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                Template
+                <select
+                  className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+                  value={active.template_id}
+                  onChange={(e) => void savePatch(content, { template_id: e.target.value })}
+                >
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="space-y-1 text-xs font-medium text-muted-foreground">
+                Locked sections (protected from AI)
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {["education", "experience", "summary", "skills"].map((sec) => {
+                    const locked = active.locked_sections.includes(sec);
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => {
+                          const next = locked
+                            ? active.locked_sections.filter((x) => x !== sec)
+                            : [...active.locked_sections, sec];
+                          void savePatch(content, { locked_sections: next });
+                        }}
+                        className={`rounded-md border px-2 py-0.5 text-xs ${
+                          locked ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground"
+                        }`}
+                      >
+                        {locked ? "🔒 " : ""}
+                        {sec}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Basics */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                aria-label="Full name"
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
+                placeholder="Full name"
+                value={basics.name ?? ""}
+                onChange={(e) =>
+                  mutateContent((d) => {
+                    d.basics = { ...d.basics, name: e.target.value };
+                  })
+                }
+              />
+              <input
+                aria-label="Headline"
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
+                placeholder="Target headline"
+                value={basics.headline ?? ""}
+                onChange={(e) =>
+                  mutateContent((d) => {
+                    d.basics = { ...d.basics, headline: e.target.value };
+                  })
+                }
+              />
+            </div>
+
+            {/* Summary */}
+            <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+              Professional summary
+              <textarea
+                rows={4}
+                className="w-full rounded-lg border border-border bg-background p-2.5 text-sm text-foreground"
+                value={summaryText}
+                onChange={(e) =>
+                  mutateContent((d) => {
+                    d.summary = { ...d.summary, content: e.target.value };
+                  })
+                }
+              />
+            </label>
+
+            {/* Tailor & Assess Controls */}
+            <div className="space-y-3 rounded-xl border border-border bg-background/60 p-3.5">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                AI Tailoring &amp; ATS Alignment
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Target job"
+                  className="min-w-[200px] flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
+                  value={selectedJobId}
+                  onChange={(e) => setSelectedJobId(e.target.value)}
+                >
+                  <option value="">Select a recommended job...</option>
+                  {jobs.map((j) => (
+                    <option key={j.job_id} value={j.job_id}>
+                      {j.title} — {j.company_name}
+                    </option>
+                  ))}
+                </select>
+                <Button size="sm" onClick={handleTailor} disabled={!selectedJobId || busy !== null}>
+                  {busy === "tailor" ? "Tailoring..." : "Tailor Resume"}
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleAssess} disabled={busy !== null}>
+                  Run ATS Check
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleCoverLetter} disabled={busy !== null}>
+                  Cover Letter
+                </Button>
+              </div>
+            </div>
+
+            {/* Tailoring Suggestions */}
+            {tailorRun && (
+              <div className="space-y-3 rounded-xl border border-border p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-foreground">
+                    Tailoring Suggestions ({tailorRun.suggestions.length})
+                  </span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => void handleApplyTailoring(false)}>
+                      Apply as Draft
+                    </Button>
+                    <Button size="sm" onClick={() => void handleApplyTailoring(true)}>
+                      Apply &amp; Approve
+                    </Button>
+                  </div>
+                </div>
+                {tailorRun.suggestions.map((s) => (
+                  <div key={s.id} className="space-y-2 rounded-lg border border-border bg-background p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold uppercase text-foreground">{s.section_key}</span>
+                      <span className="rounded bg-secondary px-2 py-0.5 text-[11px]">{s.status}</span>
+                    </div>
+                    {s.before_text && (
+                      <p className="text-muted-foreground line-through">{s.before_text}</p>
+                    )}
+                    <p className="font-medium text-foreground">{s.edited_text || s.after_text}</p>
+                    <p className="text-muted-foreground">
+                      {s.rationale} · Evidence: {s.evidence_refs.join(", ")}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="outline" onClick={() => void handleSuggestionDecision(s.id, "accepted")}>
+                        Accept
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => void handleSuggestionDecision(s.id, "rejected")}>
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* ATS Assessment Breakdown */}
+            {assessment && (
+              <div className="space-y-2 rounded-xl border border-border p-3.5 text-xs">
+                <div className="flex items-center justify-between font-semibold text-foreground">
+                  <span>ATS Content Alignment (Internal Estimate)</span>
+                  <span>{Math.round(assessment.overall_alignment * 100)}%</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+                  <div>Keywords: {assessment.keyword_coverage !== null ? `${Math.round(assessment.keyword_coverage * 100)}%` : "N/A"}</div>
+                  <div>Skills: {assessment.skills_coverage !== null ? `${Math.round(assessment.skills_coverage * 100)}%` : "N/A"}</div>
+                  <div>Title match: {assessment.title_match !== null ? `${Math.round(assessment.title_match * 100)}%` : "N/A"}</div>
+                  <div>Completeness: {Math.round((assessment.section_completeness ?? 0) * 100)}%</div>
+                </div>
+                {assessment.missing_keywords.length > 0 && (
+                  <p className="text-muted-foreground">
+                    Missing JD skills: {assessment.missing_keywords.join(", ")}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Live Document Preview, Version History & Cover Letter */}
+          <div className="space-y-5">
+            <div className="rounded-2xl border border-border bg-white p-8 text-neutral-900 shadow-sm">
+              <div className="border-b border-neutral-200 pb-4">
+                <h3 className="text-2xl font-bold tracking-tight">{basics.name || "Your Name"}</h3>
+                <p className="text-sm text-neutral-600">{basics.headline || "Target Role"}</p>
+                <p className="mt-1 text-xs text-neutral-500">{basics.email}</p>
+              </div>
+              {summaryText && (
+                <div className="mt-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-500">Summary</h4>
+                  <p className="mt-1 text-sm leading-relaxed text-neutral-800">{summaryText}</p>
+                </div>
+              )}
+              {skillItems.length > 0 && (
+                <div className="mt-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-500">Skills</h4>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {skillItems.map((sk) => (
+                      <span key={sk.id} className="rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-800">
+                        {sk.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {(content?.sections?.experience?.items ?? []).length > 0 && (
+                <div className="mt-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-500">Experience</h4>
+                  <div className="mt-2 space-y-2">
+                    {(content.sections.experience.items as any[]).map((exp) => (
+                      <div key={exp.id} className="text-xs">
+                        <div className="font-semibold">{exp.position} · {exp.company}</div>
+                        <p className="mt-0.5 whitespace-pre-line text-neutral-700">{exp.description?.slice(0, 400)}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {artifact && (
+              <div className="rounded-xl border border-border bg-card p-3 text-xs text-muted-foreground">
+                Last export: {artifact.format.toUpperCase()} · {artifact.size_bytes} bytes · SHA256{" "}
+                <code>{artifact.sha256_digest.slice(0, 12)}...</code>
+              </div>
+            )}
+
+            {/* Version History */}
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Version History ({versions.length})
+              </h4>
+              <div className="mt-2 space-y-2">
+                {versions.slice(0, 5).map((v) => (
+                  <div key={v.id} className="flex items-center justify-between text-xs">
+                    <span>
+                      v{v.version_number} ({v.template_id}) {v.is_approved ? "✅ Approved" : "Draft"}
+                    </span>
+                    <div className="flex gap-2">
+                      {!v.is_approved && (
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={async () => {
+                            const r = await authFetch(approveVersionUrl(active.id, v.id), { method: "POST" });
+                            if (r.ok) await loadVersions(active.id);
+                          }}
+                        >
+                          Approve
+                        </button>
+                      )}
+                      {v.id !== active.current_version_id && (
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={async () => {
+                            const r = await authFetch(restoreVersionUrl(active.id, v.id), { method: "POST" });
+                            if (r.ok) setActive(await r.json());
+                          }}
+                        >
+                          Restore
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Cover Letter Editor */}
+            {coverLetter && (
+              <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-semibold">{coverLetter.title}</h4>
+                  <span className="text-xs text-muted-foreground">
+                    v{coverLetter.version_number} {coverLetter.is_approved ? "✅ Approved" : ""}
+                  </span>
+                </div>
+                <textarea
+                  rows={8}
+                  className="w-full rounded-lg border border-border bg-background p-2.5 text-xs"
+                  value={coverLetter.body_text}
+                  onChange={(e) => setCoverLetter({ ...coverLetter, body_text: e.target.value })}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => void handleSaveCoverLetter(false)}>
+                    Save Draft
+                  </Button>
+                  <Button size="sm" onClick={() => void handleSaveCoverLetter(true)}>
+                    Approve Letter
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={handleExportCoverLetter}>
+                    Export PDF
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
+          No resumes yet. Click <strong>Import Master Resume</strong> to build one from your parsed résumé and verified evidence, or click <strong>+ New Resume</strong>.
+        </div>
+      )}
+    </div>
+  );
+}

@@ -106,6 +106,16 @@ Request bodies and query parameters are streamed unchanged. The gateway verifies
 | `GET /api/v1/matching/runs/{run_id}` | `GET /runs/{run_id}` | Candidate JWT | Inspect matching run status and metrics |
 | `POST /api/v1/matching/feedback` | `POST /feedback` | Candidate JWT | Save, dismiss, unsave, or rate a recommended job |
 | `GET /api/v1/matching/skill-gaps` | `GET /skill-gaps` | Candidate JWT | Aggregated skill gaps across active matched jobs |
+| `GET /api/v1/resumes` | `GET /` | Candidate JWT | List candidate resumes |
+| `POST /api/v1/resumes/import` | `POST /import` | Candidate JWT | Import structured Master Resume from Docling & CandidateEvidence |
+| `GET/PATCH/DELETE /api/v1/resumes/{id}` | `GET/PATCH/DELETE /{id}` | Candidate JWT | Read, update (optimistic concurrency), or soft-delete resume |
+| `POST /api/v1/resumes/{id}/tailor` | `POST /{id}/tailor` | Candidate JWT | Run grounded AI tailoring against target job |
+| `PATCH /api/v1/resumes/suggestions/{id}` | `PATCH /suggestions/{id}` | Candidate JWT | Accept, reject, or edit a tailoring suggestion |
+| `POST /api/v1/resumes/tailoring-runs/{id}/apply` | `POST /tailoring-runs/{id}/apply` | Candidate JWT | Apply accepted suggestions to a new immutable version |
+| `POST /api/v1/resumes/{id}/assess` | `POST /{id}/assess` | Candidate JWT | Run deterministic ATS alignment & readability assessment |
+| `POST /api/v1/resumes/{id}/export` | `POST /{id}/export` | Candidate JWT | Export PDF or DOCX via `@hiristai/resume-renderer` |
+| `GET /api/v1/resumes/artifacts/{id}/download` | `GET /artifacts/{id}/download` | Candidate JWT | Download private generated PDF/DOCX artifact |
+| `POST/GET/PATCH /api/v1/resumes/cover-letters` | `POST/GET/PATCH /cover-letters` | Candidate JWT | Generate, edit, approve, and export grounded cover letters |
 | `GET /health` | `GET /health` | Internal | Core liveness check |
 | `GET /ready` | `GET /ready` | Internal | Core DB + Alembic migration readiness check |
 

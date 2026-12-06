@@ -63,9 +63,14 @@ export async function CandidatePage({
         </a>
         <div className="flex items-center gap-2">
           {dashboard && (
-            <Button variant="ghost" size="sm" asChild>
-              <a href="/jobs">Browse jobs</a>
-            </Button>
+            <>
+              <Button variant="ghost" size="sm" asChild>
+                <a href="/resumes">Resume Studio</a>
+              </Button>
+              <Button variant="ghost" size="sm" asChild>
+                <a href="/jobs">Browse jobs</a>
+              </Button>
+            </>
           )}
           <SignOutButton>
             <Button variant="ghost" size="sm">Sign out</Button>

@@ -147,7 +147,7 @@ See [code-standards.md — Section 9](code-standards.md#9-known-legacy-exception
 | Area | Status | Notes |
 |---|---|---|
 | **Module 3: Full Candidate Fact Ledger** | 🔴 Pending | Experience, education, skills, certifications, provenance (`user-confirmed` vs `resume-extracted`), target-company recommendations |
-| **Module 4: Resumes (Tailoring & Approval)** | 🔴 Pending | Parsed fact review UI, job-specific tailored drafts, grounding checks, cover notes, immutable approved packages |
+| **Module 4: Resumes (Tailoring & Approval)** | ✅ Implemented (TASK-07) | Reactive Resume schema/PDF/DOCX (`packages/resume-renderer`), Resume-Matcher ATS & Career Ops grounding (`apps/api/src/modules/resumes/`), Master Resume import, version history, cover letters, `/resumes` Studio UI |
 | **Module 5: Matching** | ✅ Implemented (TASK-06) | Deterministic eligibility filters + hybrid retrieval (RRF) + 35/25/20/10/10 scoring + bounded AI evaluation + match explanations + save/dismiss + personalized dashboard |
 | **Module 6: Application Assistant** | 🔴 Pending | Chrome extension workspace, session exchange, Greenhouse/Lever/Workday form adapters, stop-before-submit |
 | **Module 7: Applications Tracker** | 🔴 Pending | Application lifecycle states, timeline, submission confirmation, follow-up reminders |
@@ -167,6 +167,8 @@ See [code-standards.md — Section 9](code-standards.md#9-known-legacy-exception
   - `0003_upload_write_claim.py` — `write_token` / `write_expires_at` atomic claim columns
   - `0004_jobs_discovery_intelligence.py` — `companies`, `job_sources`, `jobs`, `job_source_mappings`, `discovery_runs`, `job_verification_logs`, `outbox_events`
   - `0005_candidate_intelligence_matching.py` — `candidate_preferences`, `candidate_evidence`, `candidate_context_versions`, `candidate_embeddings`, `job_embeddings`, `skill_taxonomy_entries`, `matching_runs`, `match_evaluations`, `recommendations`, `recommendation_feedback`
+  - `0006_pgvector_embeddings.py` — `pgvector` extension, `vector(3072)` columns, HNSW halfvec cosine index
+  - `0007_resume_studio_intelligence.py` — `resume_templates`, `resumes`, `resume_versions`, `tailoring_runs`, `resume_suggestions`, `resume_assessments`, `cover_letters`, `cover_letter_versions`, `document_artifacts`
 
 ---
 
