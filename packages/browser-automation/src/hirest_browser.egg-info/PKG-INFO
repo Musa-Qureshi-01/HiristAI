@@ -1,0 +1,9 @@
+Metadata-Version: 2.4
+Name: hirest-browser
+Version: 0.1.0
+Requires-Python: >=3.12
+License-File: LICENSE.upstream
+License-File: NOTICE.upstream
+Requires-Dist: playwright<2,>=1.49
+Requires-Dist: pyyaml<7,>=6
+Dynamic: license-file
