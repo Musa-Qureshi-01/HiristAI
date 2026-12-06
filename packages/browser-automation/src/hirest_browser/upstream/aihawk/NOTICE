@@ -1,0 +1,21 @@
+Upstream Source Attribution — AIHawk (Jobs_Applier_AI_Agent)
+
+Repository: https://github.com/feder-cr/Jobs_Applier_AI_Agent
+Pinned Upstream Commit SHA: 2e7599c35bde81936ceb70ee4c2a1a18675d2006
+License: MIT License (see LICENSE in upstream repository)
+
+Reused & Adapted Components:
+- src/aihawk/plugins.py -> hirest_browser/upstream/aihawk/plugins.py
+- src/aihawk/plugins/*.md -> hirest_browser/upstream/aihawk/plugins/*.md
+- src/aihawk/apply.py -> adapted into:
+  - hirest_browser/upstream/aihawk/adapted/constants.py (prompts, schemas, thresholds, INVALID_FIELDS_JS)
+  - hirest_browser/agent/context_manager.py (_trim_readings, _keep_latest_picture, _Traced, _secrets_in)
+  - hirest_browser/agent/loop_guard.py (_Watch, _stuck, _repeats)
+  - hirest_browser/agent/result_verifier.py (_not_one, _invalid_fields, _settled, _read_result, submit_and_verify)
+  - hirest_browser/agent/execution_loop.py (fill_form, run_on_page, patiently)
+
+HiristAI Modifications:
+- Replaced OrcaRouter (AsyncOpenAI) with HiristAI AIGateway (LiteLLM).
+- Replaced external invisible-playwright-mcp with restricted in-process Playwright tools.
+- Enforced HiristAI candidate approval boundary (no answer fabrication, no CAPTCHA interaction, no off-host navigation, deterministic submit gate, SUBMISSION_UNCERTAIN preservation).
+- Excluded DuckDB, CLI, and TUI.

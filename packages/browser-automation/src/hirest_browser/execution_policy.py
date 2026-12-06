@@ -5,23 +5,12 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
+from pathlib import Path
 from urllib.parse import urlsplit
 
-# Blocker taxonomy adapted from AIHawk src/aihawk/apply.py
-BLOCKED_BY = ("captcha", "login", "closed", "broken_page", "missing_info", "unsupported", "other")
+from playwright.sync_api import Browser, Error as PlaywrightError, Playwright
 
-WHY_NOT_SENT = {
-    "captcha": "A CAPTCHA or anti-bot gate requires candidate action.",
-    "login": "The employer site requires candidate sign-in or MFA.",
-    "closed": "The job posting is closed or no longer accepting applications.",
-    "broken_page": "The employer application page failed to load cleanly.",
-    "missing_info": "Required application fields or screening answers are missing.",
-    "unsupported": "The employer form is not supported for automated submission.",
-    "refused_by_form": "The employer form rejected one or more field values.",
-    "never_clicked": "The submit control did not respond.",
-    "dry_run": "Dry-run mode: no submission was transmitted.",
-    "other": "The application form could not be completed automatically.",
-}
+from hirest_browser.upstream.aihawk.adapted.constants import BLOCKED_BY, WHY_NOT_SENT
 
 
 class BrowserSafetyError(ValueError):
@@ -85,3 +74,25 @@ def classify_ats_platform(url: str) -> str:
     if "workday" in host or "myworkdayjobs" in host:
         return "workday"
     return "generic"
+
+
+def launch_chromium(playwright: Playwright) -> Browser:
+    """Launch headless Chromium, falling back to existing local ms-playwright builds if needed."""
+    try:
+        return playwright.chromium.launch(headless=True)
+    except PlaywrightError as exc:
+        if "Executable doesn't exist" not in str(exc):
+            raise
+        cache_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
+        if cache_dir.exists():
+            patterns = (
+                "chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe",
+                "chromium-*/chrome-win64/chrome.exe",
+                "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell",
+                "chromium-*/chrome-linux/chrome",
+            )
+            for pattern in patterns:
+                matches = sorted(cache_dir.glob(pattern), reverse=True)
+                if matches:
+                    return playwright.chromium.launch(headless=True, executable_path=str(matches[0]))
+        raise

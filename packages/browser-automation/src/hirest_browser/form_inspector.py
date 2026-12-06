@@ -13,8 +13,10 @@ from playwright.sync_api import sync_playwright
 from .execution_policy import (
     BrowserSafetyError,
     classify_ats_platform,
+    launch_chromium,
     validate_destination_url,
 )
+from .tools.inspection import detect_page_blockers, inspect_form_complexity
 from .upstream.aihawk.plugins import Plugin, load_plugins
 
 
@@ -37,6 +39,8 @@ class FormInspectionResult:
     fields: list[DiscoveredField]
     blocker_code: str | None = None
     error_message: str | None = None
+    is_complex: bool = False
+    complexity_reasons: list[str] = field(default_factory=list)
 
 
 _AIHAWK_PLUGINS_DIR = Path(__file__).resolve().parent / "upstream" / "aihawk" / "plugins"
@@ -80,7 +84,7 @@ def inspect_application_form(
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
+            browser = launch_chromium(p)
             context = browser.new_context(
                 java_script_enabled=True,
                 accept_downloads=False,
@@ -99,8 +103,9 @@ def inspect_application_form(
             page.route("**/*", _route_guard)
             page.goto(target_url, wait_until="domcontentloaded", timeout=timeout_ms)
 
-            body_text = (page.inner_text("body") or "").lower()
-            if any(k in body_text for k in ("verify you are human", "g-recaptcha", "hcaptcha", "cf-turnstile")):
+            blocker = detect_page_blockers(page)
+            if blocker:
+                b_code, b_msg = blocker
                 context.close()
                 browser.close()
                 return FormInspectionResult(
@@ -109,47 +114,43 @@ def inspect_application_form(
                     plugin_name=plugin.name if plugin else None,
                     form_schema_hash="",
                     fields=[],
-                    blocker_code="captcha",
-                    error_message="CAPTCHA gate detected during read-only form inspection.",
+                    blocker_code=b_code,
+                    error_message=b_msg,
                 )
-            if any(k in body_text for k in ("no longer accepting applications", "job is no longer open", "position has been filled")):
-                context.close()
-                browser.close()
-                return FormInspectionResult(
-                    destination_url=target_url,
-                    ats_platform=ats_platform,
-                    plugin_name=plugin.name if plugin else None,
-                    form_schema_hash="",
-                    fields=[],
-                    blocker_code="closed",
-                    error_message="Job posting appears closed.",
-                )
-            if "sign in to apply" in body_text or ("password" in body_text and "sign in" in body_text and page.locator("input[type='password']").count() > 0):
-                context.close()
-                browser.close()
-                return FormInspectionResult(
-                    destination_url=target_url,
-                    ats_platform=ats_platform,
-                    plugin_name=plugin.name if plugin else None,
-                    form_schema_hash="",
-                    fields=[],
-                    blocker_code="login",
-                    error_message="Employer site requires candidate login.",
-                )
+
+            complexity = inspect_form_complexity(page)
+            complexity_reasons: list[str] = []
+            if complexity.comboboxes:
+                complexity_reasons.append(f"{complexity.comboboxes} ARIA combobox(es)")
+            if complexity.hidden_files:
+                complexity_reasons.append(f"{complexity.hidden_files} hidden file input(s)")
+            if complexity.next_buttons:
+                complexity_reasons.append(f"{complexity.next_buttons} multi-step/repeating button(s)")
+            if complexity.submit_buttons > 1:
+                complexity_reasons.append(f"{complexity.submit_buttons} submit buttons")
 
             raw_fields = page.evaluate(
                 """() => {
                     const out = [];
-                    const els = document.querySelectorAll("input, select, textarea");
+                    const seen = new Set();
+                    const els = document.querySelectorAll("input, select, textarea, [role='combobox']");
                     for (const el of els) {
-                        const type = (el.getAttribute("type") || el.tagName.toLowerCase()).toLowerCase();
+                        const role = (el.getAttribute("role") || "").toLowerCase();
+                        const type = role === "combobox"
+                            ? "combobox"
+                            : (el.getAttribute("type") || el.tagName.toLowerCase()).toLowerCase();
                         if (["hidden", "submit", "button", "reset"].includes(type)) continue;
-                        const id = el.id || el.name || "";
-                        if (!id) continue;
+                        const id = el.id || el.name || el.getAttribute("data-field-key") || "";
+                        if (!id || seen.has(id)) continue;
+                        seen.add(id);
                         let label = "";
                         if (el.id) {
                             const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
                             if (lbl) label = lbl.innerText.trim();
+                        }
+                        if (!label && el.getAttribute("aria-labelledby")) {
+                            const ref = document.getElementById(el.getAttribute("aria-labelledby"));
+                            if (ref) label = ref.innerText.trim();
                         }
                         if (!label) {
                             label = el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.name || id;
@@ -197,4 +198,6 @@ def inspect_application_form(
         plugin_name=plugin.name if plugin else None,
         form_schema_hash=schema_hash,
         fields=fields,
+        is_complex=complexity.is_complex,
+        complexity_reasons=complexity_reasons,
     )
