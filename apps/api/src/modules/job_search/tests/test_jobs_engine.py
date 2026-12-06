@@ -295,3 +295,43 @@ def test_live_permitted_greenhouse_source() -> None:
     sample = result.jobs[0]
     assert sample.title
     assert sample.source_url.startswith("https://")
+
+
+def test_candidate_catalog_titles_and_ranked_pages(db_sessions):
+    from uuid import uuid4
+
+    from hiristai_database.matching_models import Recommendation
+    from hiristai_database.models import Profile
+
+    with db_sessions.begin() as db:
+        profile = Profile(clerk_id="user_catalog")
+        db.add(profile)
+        jobs = []
+        for index, title in enumerate([
+            "Backend Engineer", "Senior Backend Engineer", "Backend Developer",
+            "Product Manager", "Closed Backend Engineer",
+        ]):
+            job = Job(title=title, normalized_title=title.lower(), company_name="Acme",
+                      canonical_url=f"https://example.com/jobs/{index}", fingerprint=str(index),
+                      content_hash=str(index), description_text="Work alongside backend engineers.",
+                      skills=["Python"], status="closed" if index == 4 else "active")
+            jobs.append(job)
+            db.add(job)
+        db.flush()
+        for job, score in zip(jobs, [0, 0.8, None, 0.99], strict=False):
+            if score is not None:
+                db.add(Recommendation(profile_id=profile.id, job_id=job.id, evaluation_id=uuid4(), rank_score=score))
+
+    app = FastAPI()
+    app.include_router(jobs_router)
+    app.state.sessions = db_sessions
+    app.dependency_overrides[claims] = lambda: {"sub":"user_catalog", "sid":"session", "scope":["user:request"]}
+    client = TestClient(app)
+    params = {"role":["Backend", "Engineer"], "sort":"match", "page_size":1, "skill":"python"}
+    results = [client.get("/jobs", params=params | {"page":page}).json() for page in (1,2,3)]
+    assert all(result["total"] == 3 for result in results)
+    assert [result["items"][0]["match_score"] for result in results] == [0.8, 0, None]
+    assert results[0]["items"][0]["excerpt"]
+    assert client.get("/jobs/titles", params={"q":"back"}).json() == [
+        "Backend Developer", "Backend Engineer", "Senior Backend Engineer"]
+    assert client.get("/jobs", params={"page":501}).json()["items"] == []

@@ -3,16 +3,51 @@
 from uuid import UUID
 
 from hiristai_database.job_models import Job, JobSourceMapping
-from sqlalchemy import func, or_, select
+from hiristai_database.matching_models import Recommendation
+from hiristai_database.models import Profile
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 
 def search_jobs(
-    db: Session, *, q: str | None, region: str | None, remote_type: str | None,
-    seniority: str | None, employment_type: str | None, skill: str | None,
-    status: str, sort: str, page: int, page_size: int,
-) -> tuple[list[Job], int]:
-    stmt = select(Job).where(Job.status == status)
+    db: Session,
+    *,
+    q: str | None,
+    region: str | None,
+    remote_type: str | None,
+    seniority: str | None,
+    employment_type: str | None,
+    skill: str | None,
+    status: str,
+    sort: str,
+    page: int,
+    page_size: int,
+    clerk_id: str,
+    roles: list[str],
+) -> tuple[list, int]:
+    profile_id = (
+        select(Profile.id).where(Profile.clerk_id == clerk_id).scalar_subquery()
+    )
+    score = Recommendation.rank_score
+    stmt = (
+        select(Job, score)
+        .outerjoin(
+            Recommendation,
+            and_(
+                Recommendation.job_id == Job.id,
+                Recommendation.profile_id == profile_id,
+                Recommendation.stale.is_(False),
+            ),
+        )
+        .where(Job.status == status)
+    )
+    # Saved titles determine membership; a candidate score only changes the order.
+    if roles:
+        stmt = stmt.where(
+            or_(*(Job.title.icontains(role, autoescape=True) for role in roles))
+        )
+    if sort == "match":
+        stmt = stmt.order_by(score.desc().nullslast())
     if q and q.strip():
         term = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -41,12 +76,22 @@ def search_jobs(
     start = (page - 1) * page_size
     stmt = stmt.order_by(Job.id)
     if skill and skill.strip():
-        needle = skill.strip().lower()
-        rows = [r for r in db.scalars(stmt) if any(needle in s.lower() for s in (r.skills or []))]
-        return rows[start : start + page_size], len(rows)
-    count = stmt.order_by(None).with_only_columns(func.count(Job.id))
-    total = db.scalar(count)
-    return list(db.scalars(stmt.offset(start).limit(page_size))), total or 0
+        if db.get_bind().dialect.name == "postgresql":
+            elements = (
+                func.jsonb_array_elements_text(Job.skills)
+                .table_valued("value")
+                .render_derived()
+            )
+        else:
+            elements = func.json_each(Job.skills).table_valued("value")
+        stmt = stmt.where(
+            select(1)
+            .select_from(elements)
+            .where(elements.c.value.icontains(skill.strip(), autoescape=True))
+            .exists()
+        )
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
+    return list(db.execute(stmt.offset(start).limit(page_size))), total or 0
 
 
 def get_job_detail(db: Session, job_id: UUID) -> tuple[Job, list[JobSourceMapping]] | None:

@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from .modules.applications.router import router as applications_router
-from .modules.jobs.routes import router as jobs_router
+from .modules.job_search.api import router as jobs_router
 from .modules.matching.router import router as matching_router
 from .modules.resumes.router import router as resumes_router
 from .modules.user.config import database_url, required, service_url

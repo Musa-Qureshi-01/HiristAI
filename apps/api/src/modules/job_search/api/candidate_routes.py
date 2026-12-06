@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from hiristai_database.job_models import Job
+from sqlalchemy import select
 from src.modules.user.auth import User
 
 from ..catalog import queries
-from .schemas import JobDetailView, JobSearchResponse, JobSourceProvenance, JobSummaryView
+from .schemas import (
+    JobDetailView,
+    JobSearchResponse,
+    JobSourceProvenance,
+    JobSummaryView,
+)
 
 router = APIRouter()
 
 
-def _to_summary(job: Job) -> JobSummaryView:
+def _to_summary(job: Job, score: float | None = None) -> JobSummaryView:
     return JobSummaryView(
         id=job.id,
+        excerpt=" ".join((job.description_text or "")[:350].split())[:240],
+        match_score=score,
         title=job.title,
         company_name=job.company_name,
         canonical_url=job.canonical_url,
@@ -43,6 +52,7 @@ def _to_summary(job: Job) -> JobSummaryView:
 def search_jobs(
     request: Request,
     user: User,
+    role: Annotated[list[str] | None, Query()] = None,
     q: str | None = Query(default=None, max_length=200),
     region: str | None = Query(default=None, max_length=64),
     remote_type: str | None = Query(default=None, max_length=24),
@@ -50,24 +60,49 @@ def search_jobs(
     employment_type: str | None = Query(default=None, max_length=32),
     skill: str | None = Query(default=None, max_length=64),
     status: str = Query(default="active", max_length=24),
-    sort: str = Query(default="newest", pattern="^(newest|posted_at|ghost_risk_asc)$"),
-    page: int = Query(default=1, ge=1, le=500),
+    sort: str = Query(
+        default="newest", pattern="^(newest|posted_at|match|ghost_risk_asc)$"
+    ),
+    page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=50),
 ):
     """Search the shared PostgreSQL job catalog with deterministic filters and pagination."""
-    del user
+    roles = [r.strip() for r in role or [] if r.strip()]
+    if any(len(r) > 200 for r in roles):
+        raise HTTPException(422, "Role is too long.")
     with request.app.state.sessions.begin() as db:
         sliced, total = queries.search_jobs(
-            db, q=q, region=region, remote_type=remote_type, seniority=seniority,
-            employment_type=employment_type, skill=skill, status=status, sort=sort,
-            page=page, page_size=page_size,
+            db,
+            q=q,
+            region=region,
+            remote_type=remote_type,
+            seniority=seniority,
+            employment_type=employment_type,
+            skill=skill,
+            status=status,
+            sort=sort,
+            page=page,
+            page_size=page_size,
+            clerk_id=user.user_id,
+            roles=roles,
         )
         return JobSearchResponse(
-            items=[_to_summary(j) for j in sliced],
+            items=[_to_summary(job, score) for job, score in sliced],
             total=total,
             page=page,
             page_size=page_size,
         )
+
+
+@router.get("/jobs/titles", response_model=list[str])
+def suggest_titles(
+    request: Request, user: User, q: str = Query(default="", max_length=200)
+):
+    with request.app.state.sessions.begin() as db:
+        stmt = select(Job.title).where(
+            Job.status == "active", Job.title.icontains(q.strip(), autoescape=True)
+        )
+        return list(db.scalars(stmt.distinct().order_by(Job.title).limit(12)))
 
 
 @router.get("/jobs/{job_id}", response_model=JobDetailView)

@@ -48,6 +48,8 @@ class DiscoveryRunView(BaseModel):
 
 
 class JobSummaryView(BaseModel):
+    excerpt: str = ""
+    match_score: float | None = None
     id: UUID
     title: str
     company_name: str
