@@ -169,7 +169,7 @@ def reconcile_outbox(batch_size: int = 50) -> dict:
                     processed += 1
                 except (ImportError, OSError, RuntimeError) as exc:
                     ev.last_error = str(exc)[:500]
-                    if ev.attempts >= ev.max_attempts:
+                    if ev.attempts >= 5:
                         ev.status = "failed"
                     else:
                         ev.next_attempt_at = now + timedelta(seconds=min(300, 15 * ev.attempts))

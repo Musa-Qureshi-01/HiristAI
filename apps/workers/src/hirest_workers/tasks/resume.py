@@ -134,15 +134,23 @@ def parse_resume_artifact(self, upload_id: str) -> None:
             profile = db.get(Profile, upload.profile_id) if upload is not None else None
             if profile is not None:
                 clerk_id = profile.clerk_id
-                db.add(
-                    OutboxEvent(
-                        event_type="resume.parsed",
-                        aggregate_type="profile",
-                        aggregate_id=str(profile.id),
-                        payload={"clerk_id": clerk_id, "upload_id": str(upload_id)},
-                        status="pending",
+                idem_key = f"resume.parsed:{upload_id}"
+                from sqlalchemy import select
+
+                if (
+                    db.scalar(select(OutboxEvent).where(OutboxEvent.idempotency_key == idem_key))
+                    is None
+                ):
+                    db.add(
+                        OutboxEvent(
+                            event_type="resume.parsed",
+                            aggregate_type="profile",
+                            aggregate_id=str(profile.id),
+                            payload={"clerk_id": clerk_id, "upload_id": str(upload_id)},
+                            idempotency_key=idem_key,
+                            status="pending",
+                        )
                     )
-                )
         if clerk_id is not None:
             try:
                 import sys
