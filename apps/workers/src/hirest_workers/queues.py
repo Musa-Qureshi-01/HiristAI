@@ -58,6 +58,7 @@ TASK_ROUTES: dict[str, dict[str, str]] = {
     "hirest_workers.tasks.scheduled.run_discovery": {"queue": QueueName.DISCOVERY.value},
     "hirest_workers.tasks.scheduled.run_verification": {"queue": QueueName.VERIFICATION.value},
     "hirest_workers.tasks.scheduled.run_matching": {"queue": QueueName.MATCHING.value},
+    "hirest_workers.tasks.matching.*": {"queue": QueueName.MATCHING.value},
     "hirest_workers.tasks.scheduled.sync_tracking": {"queue": QueueName.TRACKING.value},
     "hirest_workers.tasks.scheduled.dispatch_notifications": {
         "queue": QueueName.NOTIFICATIONS.value

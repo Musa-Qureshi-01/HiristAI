@@ -151,9 +151,28 @@ def reconcile_outbox(batch_size: int = 50) -> dict:
                 .limit(batch_size)
             ).all()
             for ev in pending:
-                ev.status = "completed"
                 ev.attempts += 1
-                processed += 1
+                try:
+                    if ev.event_type in ("matching.refresh_requested", "resume.parsed"):
+                        clerk_id = (ev.payload or {}).get("clerk_id")
+                        if clerk_id:
+                            from hirest_workers.tasks.matching import refresh_candidate_matching
+
+                            refresh_candidate_matching.apply_async(
+                                args=(clerk_id, False), queue="matching"
+                            )
+                    elif ev.event_type == "job.discovered":
+                        from hirest_workers.tasks.matching import embed_new_jobs
+
+                        embed_new_jobs.apply_async(args=(20,), queue="enrichment")
+                    ev.status = "completed"
+                    processed += 1
+                except (ImportError, OSError, RuntimeError) as exc:
+                    ev.last_error = str(exc)[:500]
+                    if ev.attempts >= ev.max_attempts:
+                        ev.status = "failed"
+                    else:
+                        ev.next_attempt_at = now + timedelta(seconds=min(300, 15 * ev.attempts))
         return {"status": "ok", "reclaimed": reclaimed, "processed": processed}
     finally:
         engine.dispose()

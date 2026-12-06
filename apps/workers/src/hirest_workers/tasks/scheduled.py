@@ -36,6 +36,12 @@ def run_verification() -> dict:
 @shared_task(name="hirest_workers.tasks.scheduled.run_matching")
 def run_matching() -> dict:
     """Periodic incremental candidate-job matching (10-30 min cadence)."""
+    import os
+
+    if os.getenv("DATABASE_URL") or os.getenv("DATABASE_URI"):
+        from hirest_workers.tasks.matching import refresh_active_candidates
+
+        return refresh_active_candidates()
     return TaskResult(task_id="beat:matching", status="ok", detail="Matching sweep ready.").model_dump()
 
 

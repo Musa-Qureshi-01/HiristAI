@@ -124,8 +124,46 @@ def parse_resume_artifact(self, upload_id: str) -> None:
         logger.error("Resume task %s failed: %s", upload_id, type(exc).__name__)
         failure = ParseFailure("parse_failed")
     else:
+        clerk_id: str | None = None
         with sessions.begin() as db:
             finish_resume(db, claim, result=result)
+            from hiristai_database.job_models import OutboxEvent
+            from hiristai_database.models import Profile, Upload
+
+            upload = db.get(Upload, UUID(upload_id))
+            profile = db.get(Profile, upload.profile_id) if upload is not None else None
+            if profile is not None:
+                clerk_id = profile.clerk_id
+                db.add(
+                    OutboxEvent(
+                        event_type="resume.parsed",
+                        aggregate_type="profile",
+                        aggregate_id=str(profile.id),
+                        payload={"clerk_id": clerk_id, "upload_id": str(upload_id)},
+                        status="pending",
+                    )
+                )
+        if clerk_id is not None:
+            try:
+                import sys
+                from pathlib import Path
+
+                api_root = Path(__file__).resolve().parents[4] / "apps" / "api"
+                if str(api_root) not in sys.path:
+                    sys.path.insert(0, str(api_root))
+                from src.modules.matching import repository as matching_repo
+                from src.modules.matching.service import _ensure_context_version
+
+                with sessions.begin() as db:
+                    prof = matching_repo.get_profile_by_clerk_id(db, clerk_id)
+                    if prof is not None:
+                        _ensure_context_version(db, prof)
+                        matching_repo.mark_recommendations_stale(db, prof.id)
+                from hirest_workers.tasks.matching import refresh_candidate_matching
+
+                refresh_candidate_matching.apply_async(args=(clerk_id, False), queue="matching")
+            except (ImportError, OperationalError, OSError, RuntimeError) as exc:
+                logger.warning("Post-parse matching trigger deferred to outbox: %s", type(exc).__name__)
         return
 
     with sessions.begin() as db:
