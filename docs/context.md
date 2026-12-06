@@ -149,7 +149,7 @@ See [code-standards.md — Section 9](code-standards.md#9-known-legacy-exception
 | **Module 3: Full Candidate Fact Ledger** | 🔴 Pending | Experience, education, skills, certifications, provenance (`user-confirmed` vs `resume-extracted`), target-company recommendations |
 | **Module 4: Resumes (Tailoring & Approval)** | ✅ Implemented (TASK-07) | Reactive Resume schema/PDF/DOCX (`packages/resume-renderer`), Resume-Matcher ATS & Career Ops grounding (`apps/api/src/modules/resumes/`), Master Resume import, version history, cover letters, `/resumes` Studio UI |
 | **Module 5: Matching** | ✅ Implemented (TASK-06) | Deterministic eligibility filters + hybrid retrieval (RRF) + 35/25/20/10/10 scoring + bounded AI evaluation + match explanations + save/dismiss + personalized dashboard |
-| **Module 6: Application Assistant** | 🔴 Pending | Chrome extension workspace, session exchange, Greenhouse/Lever/Workday form adapters, stop-before-submit |
+| **Module 6: Application Assistant** | ✅ Implemented (TASK-08) | AIHawk ATS playbooks + Playwright (`packages/browser-automation`), read-only inspection, 5-tier answer bank, immutable approvals, `/applications` workspace |
 | **Module 7: Applications Tracker** | 🔴 Pending | Application lifecycle states, timeline, submission confirmation, follow-up reminders |
 | **Platform Services** | 🔴 Pending | Redis-backed gateway rate limiter (multi-instance), `shared/` notifications (email/push), Sentry + OpenTelemetry, CI/CD (GitHub Actions), Docker/IaC |
 
@@ -169,6 +169,7 @@ See [code-standards.md — Section 9](code-standards.md#9-known-legacy-exception
   - `0005_candidate_intelligence_matching.py` — `candidate_preferences`, `candidate_evidence`, `candidate_context_versions`, `candidate_embeddings`, `job_embeddings`, `skill_taxonomy_entries`, `matching_runs`, `match_evaluations`, `recommendations`, `recommendation_feedback`
   - `0006_pgvector_embeddings.py` — `pgvector` extension, `vector(3072)` columns, HNSW halfvec cosine index
   - `0007_resume_studio_intelligence.py` — `resume_templates`, `resumes`, `resume_versions`, `tailoring_runs`, `resume_suggestions`, `resume_assessments`, `cover_letters`, `cover_letter_versions`, `document_artifacts`
+  - `0008_application_automation.py` — `applications`, `application_versions`, `application_questions`, `application_answers`, `candidate_answer_bank`, `application_approvals`, `application_documents`, `application_runs`, `application_events`, `submission_receipts`
 
 ---
 

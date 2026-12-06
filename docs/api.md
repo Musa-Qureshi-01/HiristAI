@@ -116,6 +116,14 @@ Request bodies and query parameters are streamed unchanged. The gateway verifies
 | `POST /api/v1/resumes/{id}/export` | `POST /{id}/export` | Candidate JWT | Export PDF or DOCX via `@hiristai/resume-renderer` |
 | `GET /api/v1/resumes/artifacts/{id}/download` | `GET /artifacts/{id}/download` | Candidate JWT | Download private generated PDF/DOCX artifact |
 | `POST/GET/PATCH /api/v1/resumes/cover-letters` | `POST/GET/PATCH /cover-letters` | Candidate JWT | Generate, edit, approve, and export grounded cover letters |
+| `POST/GET /api/v1/applications/applications` | `POST/GET /applications` | Candidate JWT | Create application draft or list candidate applications |
+| `GET /api/v1/applications/applications/{id}` | `GET /applications/{id}` | Candidate JWT | Read application state, fields, documents, and approval |
+| `POST /api/v1/applications/applications/{id}/prepare` | `POST /applications/{id}/prepare` | Candidate JWT | Read-only Playwright form inspection & answer drafting |
+| `PATCH /api/v1/applications/applications/{id}/answers` | `PATCH /applications/{id}/answers` | Candidate JWT | Confirm/edit screening answers (revokes prior approval) |
+| `POST /api/v1/applications/applications/{id}/approve` | `POST /applications/{id}/approve` | Candidate JWT | Bind immutable approval hash & declarations |
+| `POST /api/v1/applications/applications/{id}/submit` | `POST /applications/{id}/submit` | Candidate JWT | Execute dry-run or approved isolated Playwright submission |
+| `POST /api/v1/applications/applications/{id}/cancel` | `POST /applications/{id}/cancel` | Candidate JWT | Cancel application draft or pending run |
+| `GET/PATCH /api/v1/applications/answer-bank` | `GET/PATCH /answer-bank` | Candidate JWT | Manage reusable candidate screening answers |
 | `GET /health` | `GET /health` | Internal | Core liveness check |
 | `GET /ready` | `GET /ready` | Internal | Core DB + Alembic migration readiness check |
 
