@@ -2,6 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { SignOutButton } from "@clerk/nextjs";
 import { redirect } from "next/navigation";
 import { ProfileEditor } from "./profile-editor";
+import { PersonalizedFeed } from "@/features/personalization/components/personalized-feed";
 import { Button } from "./ui/button";
 import { profileUrl, type Profile } from "@/lib/profile";
 
@@ -81,6 +82,7 @@ export async function CandidatePage({
       </p>
       {notification}
       <ProfileEditor initial={profile} dashboard={dashboard} />
+      {dashboard && <PersonalizedFeed />}
     </main>
   );
 }

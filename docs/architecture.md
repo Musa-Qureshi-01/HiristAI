@@ -33,7 +33,7 @@ For exact directory layout, module folder blueprints, layer dependencies, and bo
  │                                                                  │
  │  1 Job Sources       2 Job Ingestion       3 Candidate          │
  │  4 Resumes           5 Matching            6 Application Assist │
- │  7 Applications                                                │
+ │  7 Applications                                                 │
  └───────────┬──────────────────────────────────────┬─────────────┘
              │                                      │
       ┌──────▼────────┐                     ┌───────▼─────────┐

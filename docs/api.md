@@ -95,6 +95,17 @@ Request bodies and query parameters are streamed unchanged. The gateway verifies
 | `GET /api/v1/job-sources/sources` | `GET /sources` | Admin JWT | List job sources and circuit-breaker health |
 | `POST /api/v1/job-sources/sources` | `POST /sources` | Admin JWT | Register SSRF-validated job source |
 | `POST /api/v1/job-sources/sources/{source_id}/discover` | `POST /sources/{source_id}/discover` | Admin JWT | Trigger synchronous source discovery run |
+| `GET /api/v1/candidate/context` | `GET /context` | Candidate JWT | Read versioned candidate context, preferences, and evidence ledger |
+| `PATCH /api/v1/candidate/preferences` | `PATCH /preferences` | Candidate JWT | Update structured candidate preferences and mark stale recommendations |
+| `PATCH /api/v1/candidate/evidence/{evidence_id}` | `PATCH /evidence/{evidence_id}` | Candidate JWT | Confirm, edit, or remove extracted candidate evidence |
+| `POST /api/v1/candidate/context/refresh` | `POST /context/refresh` | Candidate JWT | Enqueue background matching refresh via outbox/Celery |
+| `GET /api/v1/matching/recommendations` | `GET /recommendations` | Candidate JWT | Paginated personalized job feed with buckets (`recommended`, `best_match`, `recent`, `remote`) |
+| `GET /api/v1/matching/recommendations/{job_id}` | `GET /recommendations/{job_id}` | Candidate JWT | Detailed eligibility, 5-dimension deterministic breakdown, and grounded evidence |
+| `POST /api/v1/matching/recommendations/{job_id}/evaluate` | `POST /recommendations/{job_id}/evaluate` | Candidate JWT | On-demand bounded AI match evaluation (`packages/ai`) |
+| `POST /api/v1/matching/refresh` | `POST /refresh` | Candidate JWT | Synchronous personalized matching run |
+| `GET /api/v1/matching/runs/{run_id}` | `GET /runs/{run_id}` | Candidate JWT | Inspect matching run status and metrics |
+| `POST /api/v1/matching/feedback` | `POST /feedback` | Candidate JWT | Save, dismiss, unsave, or rate a recommended job |
+| `GET /api/v1/matching/skill-gaps` | `GET /skill-gaps` | Candidate JWT | Aggregated skill gaps across active matched jobs |
 | `GET /health` | `GET /health` | Internal | Core liveness check |
 | `GET /ready` | `GET /ready` | Internal | Core DB + Alembic migration readiness check |
 

@@ -1,6 +1,6 @@
 # HiristAI — Project Context & Living Reference
 
-> **Last updated:** 2026-12-05  
+> **Last updated:** 2026-12-06  
 > **Purpose:** Single source of truth for every AI agent, contributor, or founder touching this codebase. Read this file together with [code-standards.md](code-standards.md) before writing any code.
 
 ---
@@ -127,12 +127,13 @@ HiristAI/
 |---|---|---|
 | **API Gateway (`apps/api-gateway`)** | ✅ Complete | Layered SOLID Express 5 proxy, Clerk verification, Ed25519 JWT signing + JWKS, Svix webhook forwarding, Zod env validation, Vitest + Supertest suite |
 | **Shared Auth (`packages/auth`)** | ✅ Complete | Clerk Account Portal URL builder (`@hiristai/auth`) with tests |
-| **Database & Storage (`packages/database`)** | ✅ Complete | SQLAlchemy models (`Profile`, `Upload`, `ResumeParse`, `Company`, `JobSource`, `Job`, `JobSourceMapping`, `DiscoveryRun`, `JobVerificationLog`, `OutboxEvent`), Alembic migrations `0001`–`0004`, S3/R2 storage client, Neon usage reporter |
+| **Database & Storage (`packages/database`)** | ✅ Complete | SQLAlchemy models (`Profile`, `Upload`, `ResumeParse`, `Company`, `JobSource`, `Job`, `JobSourceMapping`, `DiscoveryRun`, `JobVerificationLog`, `OutboxEvent`, plus `CandidatePreferences`, `CandidateEvidence`, `CandidateContextVersion`, `CandidateEmbedding`, `JobEmbedding`, `SkillTaxonomyEntry`, `MatchingRun`, `MatchEvaluation`, `Recommendation`, `RecommendationFeedback`), Alembic migrations `0001`–`0005`, S3/R2 storage client, Neon usage reporter |
 | **Core API — `user` module (`apps/api`)** | ✅ Complete | Internal JWT/JWKS verification, `GET/POST /profile`, atomic `POST /profile/resume` (PDF/DOCX structural validation, SHA-256, 5-min write claims, S3 length verification), `POST /internal/webhooks/clerk` idempotent sync, hourly `cleanup.py` |
 | **Core API — `jobs` module (`apps/api`)** | ✅ Complete | `JobProvider` protocol + adapters (`greenhouse`, `lever`, `ashby`, `jobspy`), SSRF-safe HTTP client & HTML sanitizer, deterministic normalization & skill/experience extraction, cross-source deduplication, explainable ghost-risk signals, circuit breakers, outbox events (`job.discovered`), admin source/discovery/verification routes, search & detail routes |
-| **AI & Document Packages (`packages/ai`, `packages/documents`)** | ✅ Complete | LiteLLM `AIGateway` with structured output retries & PII/untrusted-text guards; Docling `DocumentParsingService` |
-| **Workers (`apps/workers`)** | ✅ Complete | Celery app, 6 worker pool queue mappings, durable `resume` parsing dispatch/execution, `jobs` discovery/verification/outbox tasks, Beat schedules, `resume_health.py` probe |
-| **Web Frontend (`apps/web`)** | ✅ Initial Beta Built | Landing page + design-system tokens, Clerk auth routes (`/auth/[action]`), `(candidate)/profile-setup`, `(candidate)/dashboard`, `(candidate)/jobs` |
+| **Core API — `matching` module (`apps/api`)** | ✅ Complete | Candidate context & evidence ledger (`/candidate/context`, `/candidate/preferences`, `/candidate/evidence/{id}`), ESCO-aligned RapidFuzz skill taxonomy, deterministic eligibility & 35/25/20/10/10 scoring, hybrid retrieval (keyword + `gemini-embedding-001` cosine + RRF), bounded Career Ops-style AI evaluation (`packages/ai`), personalized feed, feedback, and skill gaps (`/matching/*`) |
+| **AI & Document Packages (`packages/ai`, `packages/documents`)** | ✅ Complete | LiteLLM `AIGateway` with structured output retries, `embed()` / `aembed()` (`gemini/gemini-embedding-001`), versioned Career Ops prompts (`evidence_extract.v1`, `match_evaluate.v1`), and PII/untrusted-text guards; Docling `DocumentParsingService` |
+| **Workers (`apps/workers`)** | ✅ Complete | Celery app, 6 worker pool queue mappings, durable `resume` parsing dispatch/execution, `jobs` discovery/verification/outbox tasks, `matching` refresh/embedding tasks, Beat schedules, `resume_health.py` probe |
+| **Web Frontend (`apps/web`)** | ✅ Initial Beta Built | Landing page + design-system tokens, Clerk auth routes (`/auth/[action]`), `(candidate)/profile-setup`, `(candidate)/dashboard` (with personalized feed, evidence review, and match breakdown drawer), `(candidate)/jobs` |
 
 ### Structural Debt (Refactoring Needed Before Scaling Modules)
 
@@ -147,7 +148,7 @@ See [code-standards.md — Section 9](code-standards.md#9-known-legacy-exception
 |---|---|---|
 | **Module 3: Full Candidate Fact Ledger** | 🔴 Pending | Experience, education, skills, certifications, provenance (`user-confirmed` vs `resume-extracted`), target-company recommendations |
 | **Module 4: Resumes (Tailoring & Approval)** | 🔴 Pending | Parsed fact review UI, job-specific tailored drafts, grounding checks, cover notes, immutable approved packages |
-| **Module 5: Matching** | 🔴 Pending | Deterministic eligibility filters + semantic/vector ranking (`pgvector`) + match explanations + save/dismiss |
+| **Module 5: Matching** | ✅ Implemented (TASK-06) | Deterministic eligibility filters + hybrid retrieval (RRF) + 35/25/20/10/10 scoring + bounded AI evaluation + match explanations + save/dismiss + personalized dashboard |
 | **Module 6: Application Assistant** | 🔴 Pending | Chrome extension workspace, session exchange, Greenhouse/Lever/Workday form adapters, stop-before-submit |
 | **Module 7: Applications Tracker** | 🔴 Pending | Application lifecycle states, timeline, submission confirmation, follow-up reminders |
 | **Platform Services** | 🔴 Pending | Redis-backed gateway rate limiter (multi-instance), `shared/` notifications (email/push), Sentry + OpenTelemetry, CI/CD (GitHub Actions), Docker/IaC |
@@ -165,6 +166,7 @@ See [code-standards.md — Section 9](code-standards.md#9-known-legacy-exception
   - `0002_resume_parses.py` — `resume_parses` durable parse queue
   - `0003_upload_write_claim.py` — `write_token` / `write_expires_at` atomic claim columns
   - `0004_jobs_discovery_intelligence.py` — `companies`, `job_sources`, `jobs`, `job_source_mappings`, `discovery_runs`, `job_verification_logs`, `outbox_events`
+  - `0005_candidate_intelligence_matching.py` — `candidate_preferences`, `candidate_evidence`, `candidate_context_versions`, `candidate_embeddings`, `job_embeddings`, `skill_taxonomy_entries`, `matching_runs`, `match_evaluations`, `recommendations`, `recommendation_feedback`
 
 ---
 
