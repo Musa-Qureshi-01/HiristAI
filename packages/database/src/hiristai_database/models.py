@@ -130,3 +130,13 @@ from .resume_models import (  # noqa: E402, F401
     ResumeVersion,
     TailoringRun,
 )
+from .integration_models import (  # noqa: E402, F401
+    IntegrationConnection,
+    IntegrationCredential,
+    IntegrationSyncCursor,
+    IntegrationSyncRun,
+    OAuthState,
+    RecruitmentMessage,
+    ResponseApplicationLink,
+    ResponseClassification,
+)
