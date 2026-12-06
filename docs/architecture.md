@@ -189,3 +189,24 @@ For the beta, the backend is a modular monolith with separate worker processes. 
 3. Application Assistant coordination, if extension activity becomes high-volume.
 
 Public API contracts and domain events must remain stable through any extraction.
+
+
+## 8. TASK-08A: Hybrid AIHawk Intelligent Application Engine (HLD & LLD)
+
+- **Upstream Attribution:** Reuses and adapts `src/aihawk/apply.py`, `src/aihawk/plugins.py`, and `src/aihawk/plugins/*.md` from `https://github.com/feder-cr/Jobs_Applier_AI_Agent` at commit `2e7599c35bde81936ceb70ee4c2a1a18675d2006` (see `packages/browser-automation/src/hirest_browser/upstream/aihawk/NOTICE`). OrcaRouter, DuckDB, CLI, and TUI remain excluded.
+- **LLM Gateway (`packages/ai`):** Replaces OrcaRouter with `AIGateway.run_tools_turn()` / `arun_tools_turn()`, `ToolCall`, `RateLimitError` (`retry-after-ms`/`retry-after` extraction), and `LiteLLMAdapter` deterministic fallback routing.
+- **Restricted Playwright Tool Surface (`packages/browser-automation/src/hirest_browser/tools/`):** Exposes only `browser_snapshot`, `browser_read_text`, `browser_click`, `browser_fill`, `browser_select`, `browser_upload`, `browser_scroll`, and `browser_take_screenshot`. Unrestricted `browser_evaluate` is not exposed to the model.
+- **Agent Loop (`packages/browser-automation/src/hirest_browser/agent/`):** Ports `fill_form()`, `run_on_page()`, `patiently_call()`, `_Watch` (`LoopGuard`), `_trim_readings()` / `_keep_latest_picture()` / `_Traced` (`context_manager.py`), and `submit_and_verify()` (`_not_one()`, `_invalid_fields()`, `_settled()`, `VERIFY_SCHEMA`).
+- **Approval & Field-Bound Authorization:** `browser_fill` and `browser_select` bind values to the matching approved field key/label (`approved_field_map`), preventing cross-field value swapping or fabrication. `browser_upload` accepts only pre-approved local artifact paths (`resume` / `cover_letter`). `browser_click` blocks direct final submit clicks; final submission is executed deterministically after `FINISH_TOOL` + unique-selector validation.
+
+### Supported Capability Matrix
+
+| Capability | Deterministic Fast-Path | Intelligent Mode (AIHawk + LiteLLM) | Notes |
+| :--- | :--- | :--- | :--- |
+| Standard `<input>` / `<select>` / `<textarea>` | Supported | Supported | Deterministic preferred when no complex widgets exist |
+| Dynamic ARIA `role="combobox"` | Not supported | Supported (controlled fixture) | Handled via `browser_select` + `browser_snapshot` |
+| Hidden `<input type="file">` (`aria-labelledby` chooser) | Not supported | Supported (controlled fixture) | Handled via `browser_upload` file-chooser fallback |
+| Conditional & repeating sections / multi-step `Next` | Not supported | Supported (controlled fixture) | Bounded by `AgentBudget` (`max_steps`, `max_tokens`, `max_duration_s`) |
+| `:invalid` validation recovery | Escalates | Supported (1 bounded retry) | Feeds `INVALID_FIELDS_JS` diagnostics back into `fill_form` |
+| Duplicate submit selectors (`_not_one`) | Unique check | Unique check + retry | Rejects ambiguous selectors matching != 1 element |
+| CAPTCHA / MFA / OAuth login / post-approval new fields | `MANUAL_ACTION_REQUIRED` | `MANUAL_ACTION_REQUIRED` | Never bypassed or fabricated |

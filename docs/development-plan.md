@@ -245,3 +245,12 @@ Applications is complete. The user can submit, confirm, track, and update applic
 5. The user approves tailored materials and always makes the final Submit click.
 6. AI is grounded in user-approved facts and runs only after deterministic filters and change detection.
 7. Chrome-extension support begins with Greenhouse, Lever, and Workday; unsupported forms are surfaced safely.
+
+
+## 8. TASK-10 Production Limitations & Hardening Backlog
+
+1. **Live Employer ATS Verification:** Controlled local fixtures verified all 16 scenarios (including live Groq tool calling), but live external employer portals (Greenhouse, Lever, Ashby, Workday) vary in DOM structure, shadow DOM, and anti-bot controls and were not submitted to in automated tests.
+2. **Groq On-Demand TPM Limits:** Groq `on_demand` tier (`7,000–8,000` TPM) triggers `RateLimitError` on multi-turn tool loops; production deployments should configure higher-TPM tiers (or Gemini Flash/Pro with verified tool calling) and monitor `tokens_used`.
+3. **LiteLLM Dependency Vulnerability Remediation (`pip-audit`):** `litellm==1.63.14` reported 31 known advisories in `pip-audit` (mostly proxy/server advisories; fix versions `1.83.0`–`1.96.2`). Upgrade and re-verify `packages/ai` + `apps/api` in TASK-10.
+4. **Cross-Step Pre-Approval Discovery:** Preparation pauses at `MANUAL_ACTION_REQUIRED` whenever discovering later steps requires transmitting candidate data (`Next`/`Continue` autosave forms).
+5. **Playwright Browser Binary Pinning:** `launch_chromium()` falls back to locally cached `ms-playwright` builds when exact minor revisions differ; container builds in TASK-10 should pin exact Playwright + browser image versions.

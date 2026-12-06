@@ -255,3 +255,5 @@ Agents reading existing code today will observe the following temporary deviatio
 2. `apps/api/src/modules/jobs/security.py` lives inside `modules/jobs/` (target: move to `apps/api/src/core/http_security.py`).
 3. `apps/api/src/modules/user/routes.py` and `modules/jobs/routes.py` contain inline orchestration/SQL queries, and empty folders exist at `apps/api/src/{config,core,middlewares}` and `apps/api/src/modules/user/{controllers,routes,services}` (target: clean up empty folders and split into `router.py` + `service.py` + `repository.py`).
 4. `apps/workers/src/hirest_workers/tasks/jobs.py` uses `sys.path.insert` to import `apps/api/src/modules/jobs/ingestion.py` (target: replace with editable `uv` workspace dependency).
+
+- **Browser Agent & Tool Authorization (TASK-08A):** Never expose unrestricted `browser_evaluate`, shell, or filesystem paths to browser-automation LLMs. Bind `browser_fill` / `browser_select` to the specific approved field (`approved_field_map`) rather than a global bag of values, enforce `validate_destination_url` on every Playwright route, never click or bypass CAPTCHAs, and preserve `SUBMISSION_UNCERTAIN` without automatic retries.

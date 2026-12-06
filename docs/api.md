@@ -170,3 +170,13 @@ npm run gateway:dev
 npm run gateway:test
 npm run gateway:check-types
 ```
+
+
+## Applications & Intelligent Execution Events (TASK-08 / TASK-08A)
+
+- `POST /api/v1/applications`: Create a `DRAFT` application bound to `job_id`, `destination_url` (SSRF-validated), and approved resume/cover-letter artifact hashes.
+- `POST /api/v1/applications/{id}/prepare`: Enqueue read-only `prepare_application_task` to discover form fields (including `[role="combobox"]` and complexity markers) and draft screening answers without transmitting PII.
+- `PATCH /api/v1/applications/{id}/answers`: Confirm candidate screening answers (invalidates prior approvals and increments `version_lock`).
+- `POST /api/v1/applications/{id}/approve`: Issue time-bounded `ApplicationApproval` (`approval_hash` over profile, job, destination, form schema, field values, answers, and document hashes).
+- `POST /api/v1/applications/{id}/submit`: Enqueue `submit_application_task` (`dry_run` or live approved execution). Uses hybrid deterministic + AIHawk LiteLLM execution and transitions to `SUBMITTED`, `SUBMISSION_UNCERTAIN` (never auto-retried), `MANUAL_ACTION_REQUIRED`, or `FAILED`.
+- `GET /api/v1/applications/{id}/events`: Returns immutable `ApplicationEvent` timeline; `SUBMITTED` events record `execution_mode`, `agent_steps`, and `tokens_used`.

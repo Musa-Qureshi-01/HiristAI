@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,6 +65,18 @@ from src.modules.resumes.facade import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _optional_ai_gateway():
+    """Return AIGateway when a provider key is configured, else None for deterministic fallback."""
+    if not (os.getenv("GROQ_API_KEY") or os.getenv("GEMINI_API_KEY")):
+        return None
+    try:
+        from hirest_ai import AIGateway
+
+        return AIGateway.from_env(None)
+    except Exception:
+        return None
 
 
 def _require_profile(db: Session, clerk_id: str) -> Profile:
@@ -600,9 +613,11 @@ def submit_application(
         res = execute_approved_submission(
             destination_url=app.destination_url,
             field_values=dict(ver.field_values_json or {}),
+            answers=answers_map,
             resume_file_path=resume_tmp_path,
             dry_run=payload.dry_run,
             allow_localhost_test=allow_localhost_test,
+            gateway=_optional_ai_gateway(),
         )
 
     run.duration_ms = res.duration_ms
@@ -625,7 +640,16 @@ def submit_application(
                 confirmation_text=res.confirmation_text[:1000],
             )
         )
-        _record_event(db, app_id=app.id, from_status="SUBMITTING", to_status="SUBMITTED", detail="Verified submission confirmation.")
+        _record_event(
+            db,
+            app_id=app.id,
+            from_status="SUBMITTING",
+            to_status="SUBMITTED",
+            detail=(
+                f"Verified submission confirmation ({res.execution_mode}, "
+                f"steps={res.agent_steps}, tokens={res.tokens_used})."
+            ),
+        )
     elif res.status == "SUBMISSION_UNCERTAIN":
         run.status = "uncertain"
         app.status = "SUBMISSION_UNCERTAIN"
