@@ -68,9 +68,13 @@ class GoogleGmailAdapter:
         *,
         client_id: str | None = None,
         client_secret: str | None = None,
+        scopes: list[str] | None = None,
+        provider_name: ProviderName = "google_gmail",
     ) -> None:
         self.client_id = client_id or os.getenv("GOOGLE_CLIENT_ID", "")
         self.client_secret = client_secret or os.getenv("GOOGLE_CLIENT_SECRET", "")
+        self.scopes = scopes or GOOGLE_GMAIL_SCOPES
+        self.provider_name = provider_name
 
     def _require_configured(self) -> None:
         if not self.client_id or not self.client_secret:
@@ -82,7 +86,7 @@ class GoogleGmailAdapter:
             "client_id": self.client_id,
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": " ".join(GOOGLE_GMAIL_SCOPES),
+            "scope": " ".join(self.scopes),
             "access_type": "offline",
             "prompt": "consent",
             "state": state,

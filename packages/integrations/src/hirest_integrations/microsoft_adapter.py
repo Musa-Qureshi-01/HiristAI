@@ -39,10 +39,14 @@ class MicrosoftOutlookAdapter:
         client_id: str | None = None,
         client_secret: str | None = None,
         tenant_id: str | None = None,
+        scopes: list[str] | None = None,
+        provider_name: ProviderName = "microsoft_outlook",
     ) -> None:
         self.client_id = client_id or os.getenv("MICROSOFT_CLIENT_ID", "")
         self.client_secret = client_secret or os.getenv("MICROSOFT_CLIENT_SECRET", "")
         self.tenant_id = tenant_id or os.getenv("MICROSOFT_TENANT_ID", "common")
+        self.scopes = scopes or MICROSOFT_OUTLOOK_SCOPES
+        self.provider_name = provider_name
 
     def _require_configured(self) -> None:
         if not self.client_id or not self.client_secret:
@@ -55,7 +59,7 @@ class MicrosoftOutlookAdapter:
             "response_type": "code",
             "redirect_uri": redirect_uri,
             "response_mode": "query",
-            "scope": " ".join(MICROSOFT_OUTLOOK_SCOPES),
+            "scope": " ".join(self.scopes),
             "state": state,
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
