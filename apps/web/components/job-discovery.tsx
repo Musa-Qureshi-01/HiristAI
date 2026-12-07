@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -11,6 +11,7 @@ import {
   jobsSearchUrl,
   type JobDetail,
   type JobSearchResponse,
+  type JobSummary,
 } from "@/lib/jobs";
 
 const REGIONS = [
@@ -23,9 +24,23 @@ const REGIONS = [
   { value: "apac", label: "Asia-Pacific" },
 ];
 
-export function JobDiscovery({ initial }: { initial: JobSearchResponse }) {
+export function JobDiscovery({
+  initial,
+  jobs,
+  panel,
+  total,
+  empty,
+}: {
+  initial?: JobSearchResponse;
+  jobs?: JobSummary[];
+  panel?: ReactNode;
+  total?: number;
+  empty?: ReactNode;
+}) {
   const { getToken } = useAuth();
-  const [data, setData] = useState<JobSearchResponse>(initial);
+  const [data, setData] = useState<JobSearchResponse>(
+    initial ?? { items: jobs ?? [], total: total ?? 0, page: 1, page_size: 20 },
+  );
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState("");
   const [remoteType, setRemoteType] = useState("");
@@ -72,6 +87,7 @@ export function JobDiscovery({ initial }: { initial: JobSearchResponse }) {
 
   return (
     <div className="space-y-6">
+      {panel}
       <form
         className="grid gap-3 sm:grid-cols-4"
         onSubmit={(e) => {
@@ -123,7 +139,7 @@ export function JobDiscovery({ initial }: { initial: JobSearchResponse }) {
       )}
 
       <div className="space-y-3">
-        {data.items.length === 0 ? (
+        {data.items.length === 0 ? empty ?? (
           <p className="rounded-lg border border-border p-6 text-center text-sm text-muted-foreground">
             No matching jobs found. Adjust your filters or run discovery sources.
           </p>

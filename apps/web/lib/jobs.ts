@@ -52,12 +52,20 @@ export type JobSearchResponse = {
   page_size: number;
 };
 
-export function jobsSearchUrl(params?: Record<string, string | number | undefined>) {
+export function jobsSearchUrl(
+  params?: Record<string, string | number | string[] | undefined>,
+) {
   const base = process.env.NEXT_PUBLIC_GATEWAY_URL || "http://localhost:4000";
   const url = new URL("/api/v1/job-ingestion/jobs", base);
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
+      if (Array.isArray(v)) {
+        for (const item of v) {
+          if (item !== "") url.searchParams.append(k, item);
+        }
+      } else if (v !== undefined && v !== "") {
+        url.searchParams.set(k, String(v));
+      }
     }
   }
   return url.href;
