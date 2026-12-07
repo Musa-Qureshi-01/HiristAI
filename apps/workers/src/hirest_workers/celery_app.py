@@ -48,6 +48,7 @@ def create_celery_app(config: WorkerConfig | None = None) -> Celery:
             "hirest_workers.tasks.tracking",
             "hirest_workers.tasks.calendar_sync",
             "hirest_workers.tasks.notifications",
+            "hirest_workers.tasks.analytics",
             "hirest_workers.tasks.scheduled",
         ],
     )

@@ -64,5 +64,6 @@ TASK_ROUTES: dict[str, dict[str, str]] = {
         "queue": QueueName.NOTIFICATIONS.value
     },
     "hirest_workers.tasks.scheduled.aggregate_analytics": {"queue": QueueName.ANALYTICS.value},
+    "hirest_workers.tasks.analytics.*": {"queue": QueueName.ANALYTICS.value},
     "hirest_workers.tasks.scheduled.run_maintenance": {"queue": QueueName.MAINTENANCE.value},
 }

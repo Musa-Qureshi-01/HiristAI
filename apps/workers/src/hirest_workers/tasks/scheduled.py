@@ -68,9 +68,9 @@ def dispatch_notifications() -> dict:
 @shared_task(name="hirest_workers.tasks.scheduled.aggregate_analytics")
 def aggregate_analytics() -> dict:
     """Periodic usage & funnel analytics aggregation (hourly cadence)."""
-    return TaskResult(
-        task_id="beat:analytics", status="ok", detail="Analytics aggregation ready."
-    ).model_dump()
+    from hirest_workers.tasks.analytics import refresh_active_analytics
+
+    return refresh_active_analytics(batch_limit=50)
 
 
 @shared_task(name="hirest_workers.tasks.scheduled.run_maintenance")

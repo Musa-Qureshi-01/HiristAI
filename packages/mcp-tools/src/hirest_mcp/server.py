@@ -156,5 +156,64 @@ def create_mcp_server(tools: RecruitmentMCPTools) -> FastMCP:
         """Propose a reminder without persisting until confirmed."""
         return tools.propose_reminder(clerk_id=clerk_id, title=title, due_at=due_at)
 
+    @mcp.tool()
+    def get_career_overview(clerk_id: str, window: str = "30d") -> dict:
+        """Get candidate career analytics overview KPIs for a window."""
+        return tools.get_career_overview(clerk_id=clerk_id, window=window)
+
+    @mcp.tool()
+    def get_application_analytics(
+        clerk_id: str,
+        window: str = "30d",
+        source: str | None = None,
+        employer: str | None = None,
+        role: str | None = None,
+        outcome_stage: str | None = None,
+    ) -> dict:
+        """Get filtered application overview and funnel analytics."""
+        return tools.get_application_analytics(
+            clerk_id=clerk_id,
+            window=window,
+            source=source,
+            employer=employer,
+            role=role,
+            outcome_stage=outcome_stage,
+        )
+
+    @mcp.tool()
+    def get_application_funnel(clerk_id: str, window: str = "30d") -> dict:
+        """Get distinct-application conversion funnel across hiring stages."""
+        return tools.get_application_funnel(clerk_id=clerk_id, window=window)
+
+    @mcp.tool()
+    def get_response_statistics(clerk_id: str, window: str = "30d") -> dict:
+        """Get employer response breakdown separating automated acknowledgements from substantive replies."""
+        return tools.get_response_statistics(clerk_id=clerk_id, window=window)
+
+    @mcp.tool()
+    def get_source_performance(clerk_id: str, window: str = "30d") -> dict:
+        """Get application and outcome performance grouped by job source."""
+        return tools.get_source_performance(clerk_id=clerk_id, window=window)
+
+    @mcp.tool()
+    def get_resume_version_insights(clerk_id: str, window: str = "all") -> dict:
+        """Get resume version effectiveness tied to submission-time resume_version_id."""
+        return tools.get_resume_version_insights(clerk_id=clerk_id, window=window)
+
+    @mcp.tool()
+    def get_skill_gap_summary(clerk_id: str) -> dict:
+        """Get deduplicated skill demand, candidate coverage, and missing skill gaps."""
+        return tools.get_skill_gap_summary(clerk_id=clerk_id)
+
+    @mcp.tool()
+    def get_career_activity(clerk_id: str, window: str = "30d") -> dict:
+        """Get time-series application, response, and interview activity."""
+        return tools.get_career_activity(clerk_id=clerk_id, window=window)
+
+    @mcp.tool()
+    def get_career_insights(clerk_id: str, window: str = "30d", refresh: bool = False) -> dict:
+        """Get grounded AI or deterministic career analytics summary."""
+        return tools.get_career_insights(clerk_id=clerk_id, window=window, refresh=refresh)
+
     return mcp
 

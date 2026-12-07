@@ -17,6 +17,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from .modules.analytics.router import dashboard_router
+from .modules.analytics.router import router as analytics_router
 from .modules.applications.router import router as applications_router
 from .modules.calendar.router import router as calendar_router
 from .modules.followups.router import router as followups_router
@@ -80,6 +82,8 @@ app.include_router(notifications_router)
 app.include_router(job_alerts_router)
 app.include_router(followups_router)
 app.include_router(reminders_router)
+app.include_router(analytics_router)
+app.include_router(dashboard_router)
 app.include_router(resumes_router)
 
 

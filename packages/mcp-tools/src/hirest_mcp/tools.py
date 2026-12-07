@@ -6,6 +6,7 @@ from collections.abc import Callable
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+from src.modules.analytics.application import analytics_service as ana_svc
 from src.modules.calendar.application import calendar_service as cal_svc
 from src.modules.calendar.schemas import (
     CareerEventCreateRequest,
@@ -192,4 +193,68 @@ class RecruitmentMCPTools:
             "requires_user_confirmation": True,
             "proposed_reminder": {"title": title.strip(), "due_at": due_at},
         }
+
+    def get_career_overview(self, *, clerk_id: str, window: str = "30d") -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_analytics_overview(db, clerk_id, window=window).model_dump(mode="json")
+
+    def get_application_analytics(
+        self,
+        *,
+        clerk_id: str,
+        window: str = "30d",
+        source: str | None = None,
+        employer: str | None = None,
+        role: str | None = None,
+        outcome_stage: str | None = None,
+    ) -> dict:
+        with self._session_factory() as db:
+            return {
+                "overview": ana_svc.get_analytics_overview(
+                    db,
+                    clerk_id,
+                    window=window,
+                    source=source,
+                    employer=employer,
+                    role=role,
+                    outcome_stage=outcome_stage,
+                ).model_dump(mode="json"),
+                "funnel": ana_svc.get_application_funnel(db, clerk_id, window=window).model_dump(
+                    mode="json"
+                ),
+            }
+
+    def get_application_funnel(self, *, clerk_id: str, window: str = "30d") -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_application_funnel(db, clerk_id, window=window).model_dump(mode="json")
+
+    def get_response_statistics(self, *, clerk_id: str, window: str = "30d") -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_response_statistics(db, clerk_id, window=window).model_dump(mode="json")
+
+    def get_source_performance(self, *, clerk_id: str, window: str = "30d") -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_dimension_performance(
+                db, clerk_id, dimension="source", window=window
+            ).model_dump(mode="json")
+
+    def get_resume_version_insights(self, *, clerk_id: str, window: str = "all") -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_resume_performance(db, clerk_id, window=window).model_dump(mode="json")
+
+    def get_skill_gap_summary(self, *, clerk_id: str) -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_skill_insights(db, clerk_id).model_dump(mode="json")
+
+    def get_career_activity(self, *, clerk_id: str, window: str = "30d") -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_application_activity(db, clerk_id, window=window).model_dump(mode="json")
+
+    def get_career_insights(
+        self, *, clerk_id: str, window: str = "30d", refresh: bool = False
+    ) -> dict:
+        with self._session_factory() as db:
+            return ana_svc.get_career_insights(
+                db, clerk_id, window=window, force_refresh=refresh
+            ).model_dump(mode="json")
 
