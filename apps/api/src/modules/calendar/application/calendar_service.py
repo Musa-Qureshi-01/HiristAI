@@ -167,7 +167,7 @@ def update_event(db: Session, clerk_id: str, event_id: UUID, payload: CareerEven
 
     _emit(
         db,
-        agg_type=str(ev.id),
+        agg_id=str(ev.id),
         event_type="career_event.updated",
         payload={"profile_id": str(profile.id), "career_event_id": str(ev.id), "version": ev.version},
         idem_key=f"ce:updated:{ev.id}:v{ev.version}",
