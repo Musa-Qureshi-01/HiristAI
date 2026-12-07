@@ -125,7 +125,7 @@ def test_task08_sync_including_uncertain_submission(db_sessions):
                     job_content_hash="hash-1",
                     destination_url="https://boards.greenhouse.io/acme/jobs/1",
                     status="SUBMITTED",
-                    submitted_at=datetime.now(UTC),
+                    idempotency_key="idem-1",
                 ),
                 Application(
                     profile_id=prof.id,
@@ -133,6 +133,7 @@ def test_task08_sync_including_uncertain_submission(db_sessions):
                     job_content_hash="hash-2",
                     destination_url="https://jobs.lever.co/beta/2",
                     status="SUBMISSION_UNCERTAIN",
+                    idempotency_key="idem-2",
                 ),
             ]
         )
@@ -240,7 +241,7 @@ def test_response_intelligence_consume_linked_response_idempotent(db_sessions):
             job_content_hash="hash-db-1",
             destination_url="https://boards.greenhouse.io/databricks/jobs/1",
             status="SUBMITTED",
-            submitted_at=datetime.now(UTC),
+            idempotency_key="idem-db-1",
         )
         db.add(app)
         db.flush()
