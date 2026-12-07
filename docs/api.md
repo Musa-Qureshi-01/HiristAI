@@ -194,3 +194,21 @@ npm run gateway:check-types
   - `GET /api/v1/followups/followups` (`bucket`), `GET /{id}`, `POST/PATCH /{id}/draft`, `POST /{id}/copy`, `POST /{id}/snooze`, `POST /{id}/dismiss`, `POST /{id}/complete`
   - `GET/POST /api/v1/reminders/reminders`, `PATCH/DELETE /{id}`
 - **Downstream Events Emitted (for TASK-09D):** `notification.created`, `notification.read`, `job_alert.created`, `job_alert.match_detected`, `followup.draft_created`, `followup.completed`, `reminder.delivered`, `digest.generated`.
+
+## TASK-09D Career Analytics, Unified Dashboard & MCP Endpoints
+
+- **Career Analytics (`CORE_SERVICE_NAMES`: `analytics`, `dashboard`):**
+  - `GET /api/v1/analytics/analytics/overview?window=7d|30d|90d|all|custom&source=&employer=&role=&outcome_stage=`
+  - `GET /api/v1/analytics/analytics/application-funnel?window=30d`
+  - `GET /api/v1/analytics/analytics/application-activity?window=30d`
+  - `GET /api/v1/analytics/analytics/response-statistics?window=30d`
+  - `GET /api/v1/analytics/analytics/source-performance?window=30d`
+  - `GET /api/v1/analytics/analytics/role-performance?window=30d`
+  - `GET /api/v1/analytics/analytics/employer-performance?window=30d`
+  - `GET /api/v1/analytics/analytics/resume-performance?window=all`
+  - `GET /api/v1/analytics/analytics/skill-insights`
+  - `GET /api/v1/analytics/analytics/career-insights?window=30d` & `POST /api/v1/analytics/analytics/career-insights/refresh?window=30d`
+  - `GET /api/v1/analytics/analytics/export?export_type=applications|sources|resumes&window=30d` (CSV formula-injection escaped with leading `'`)
+  - `GET /api/v1/dashboard/dashboard/overview` (Unified command center summary: approvals, unread notifications, upcoming interviews, pending assessments, due follow-ups, job alerts, recommendations, integration health, and 30d career summary)
+- **Authorized MCP Tools (`packages/mcp-tools`, strict `clerk_id` tenant scoping):**
+  - `get_career_overview`, `get_application_analytics`, `get_application_funnel`, `get_response_statistics`, `get_source_performance`, `get_resume_version_insights`, `get_skill_gap_summary`, `get_career_activity`, `get_career_insights`.

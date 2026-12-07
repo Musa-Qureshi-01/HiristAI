@@ -202,3 +202,4 @@ Key non-negotiables for every agent:
 4. **AI grounding:** Wrap external job text and resumes via `wrap_untrusted_text()`; never invent facts, skills, employers, or dates.
 5. **SSRF & XSS safety:** Validate all outbound URLs with `validate_outbound_url` / `safe_http_get` and strip HTML with `sanitize_external_html`.
 6. **Token isolation:** Gateway strips client Clerk tokens and injects short-lived internal Ed25519 JWTs; upstream services verify via Gateway JWKS (`/.well-known/hiristai-internal-jwks.json`).
+7. **Analytics & Export safety:** Career analytics enforce tenant isolation (`profile_id` derived strictly from authenticated `clerk_id`), exclude uncertain/draft submissions from verified KPIs, separate automated acknowledgements from substantive responses, and escape CSV cells (`=`, `+`, `-`, `@`, `\t`, `\r`) to prevent spreadsheet formula injection.
