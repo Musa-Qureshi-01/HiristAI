@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -240,29 +239,30 @@ def generate_draft(
     cost_usd: float | None = None
 
     try:
-        from hirest_ai import LiteLLMAdapter, PromptRegistry
+        from hirest_ai import AIGateway
+        from pydantic import BaseModel
 
-        tmpl = PromptRegistry.default().get("followup_draft", "v1")
-        user_msg = tmpl.render(
-            company_name=rec.company_name,
-            job_title=rec.job_title,
-            applied_date=facts["applied_date"],
-            stage=rec.outcome_stage,
-            note_context=(payload.extra_context or "").strip()[:300] or "None",
+        class _DraftOut(BaseModel):
+            subject: str
+            body_text: str
+
+        gw = AIGateway.from_env()
+        ai_res = gw.run_prompt(
+            prompt_id="followup_draft",
+            version="v1",
+            variables={
+                "company_name": rec.company_name,
+                "job_title": rec.job_title,
+                "applied_date": facts["applied_date"],
+                "stage": rec.outcome_stage,
+                "note_context": (payload.extra_context or "").strip()[:300] or "None",
+            },
+            response_schema=_DraftOut,
         )
-        adapter = LiteLLMAdapter()
-        res = adapter.complete(
-            system_prompt=tmpl.system_prompt,
-            user_prompt=user_msg,
-            tier=tmpl.recommended_tier,
-            max_tokens=320,
-        )
-        parsed = json.loads(res.text)
-        if isinstance(parsed, dict) and parsed.get("subject") and parsed.get("body_text"):
-            subject = str(parsed["subject"])[:255]
-            body_text = str(parsed["body_text"])[:4000]
-            model_used = res.model
-            cost_usd = res.cost_usd
+        subject = ai_res.parsed.subject[:255]
+        body_text = ai_res.parsed.body_text[:4000]
+        model_used = ai_res.model
+        cost_usd = ai_res.usage.cost_usd
     except Exception as exc:  # noqa: BLE001 — fall back cleanly to grounded deterministic draft
         logging.getLogger(__name__).warning("Falling back to deterministic follow-up draft: %s", type(exc).__name__)
 

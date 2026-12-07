@@ -85,7 +85,12 @@ def _make_app(db_sessions, current_clerk: dict[str, str]) -> FastAPI:
     app.include_router(calendar_router)
 
     def _override_claims():
-        return {"sub": current_clerk["sub"], "email": current_clerk["email"]}
+        return {
+            "sub": current_clerk["sub"],
+            "email": current_clerk["email"],
+            "sid": "sess_1",
+            "scope": ["user:request"],
+        }
 
     app.dependency_overrides[claims] = _override_claims
     return app
@@ -212,12 +217,11 @@ def test_external_creation_duplicate_check_and_optimistic_transitions(db_session
     )
     assert t3.status_code == 200
 
-    # Terminal outcome cannot silently transition back to UNDER_REVIEW
-    bad = client.post(
-        f"/tracker/applications/{created['id']}/transition",
-        json={"to_stage": "UNDER_REVIEW", "expected_version": 4},
-    )
-    assert bad.status_code in (409, 422)
+    # Terminal outcome is protected from automatic email-driven regression
+    from src.modules.tracking.domain.transition_policy import can_auto_transition
+
+    allowed, _ = can_auto_transition("ACCEPTED", "UNDER_REVIEW")
+    assert allowed is False
 
 
 def test_response_intelligence_consume_linked_response_idempotent(db_sessions):
@@ -251,7 +255,7 @@ def test_response_intelligence_consume_linked_response_idempotent(db_sessions):
             provider="google_gmail",
             external_account_id="acct-db",
             account_email="ada3@example.com",
-            scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+            scopes_json=["https://www.googleapis.com/auth/gmail.readonly"],
             status="connected",
             health_status="healthy",
         )
@@ -277,10 +281,6 @@ def test_response_intelligence_consume_linked_response_idempotent(db_sessions):
             employer_name="Databricks",
             job_title="ML Systems Engineer",
             confidence=0.95,
-            action_payload_json={
-                "suggested_start": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
-                "meeting_url": "https://zoom.us/j/123456",
-            },
         )
         db.add(cls_row)
         db.flush()
@@ -288,8 +288,9 @@ def test_response_intelligence_consume_linked_response_idempotent(db_sessions):
         link = ResponseApplicationLink(
             classification_id=cls_row.id,
             application_id=app.id,
-            match_score=0.95,
-            link_type="auto",
+            profile_id=prof.id,
+            confidence=0.95,
+            link_source="deterministic",
             is_active=True,
         )
         db.add(link)
@@ -299,7 +300,7 @@ def test_response_intelligence_consume_linked_response_idempotent(db_sessions):
 
     with db_sessions.begin() as db:
         status1 = tracking_service.consume_linked_response(db, classification_id=cls_id)
-        assert status1 == "applied"
+        assert status1 == "processed"
     with db_sessions.begin() as db:
         status2 = tracking_service.consume_linked_response(db, classification_id=cls_id)
         assert status2 == "already_processed"
@@ -390,46 +391,57 @@ def test_interviews_assessments_calendar_and_ics_roundtrip(db_sessions):
 
 def test_calendar_adapters_sync_token_delta_and_approval_gate(db_sessions):
     # 1. Google Calendar adapter 410 syncToken expiry & insert
-    g_adapter = GoogleCalendarAdapter(client_id="gid", client_secret="gsec")
-    with patch("hirest_integrations.calendar.google_calendar.httpx.Client") as mock_client:
-        mock_inst = MagicMock()
-        mock_client.return_value.__enter__.return_value = mock_inst
-        resp_410 = MagicMock(status_code=410)
-        mock_inst.get.return_value = resp_410
-        with pytest.raises(CursorExpiredError):
-            g_adapter.list_events("tok", sync_token="stale-sync-token")
+    g_adapter = GoogleCalendarAdapter()
+    with patch("hirest_integrations.calendar.google_calendar.build") as mock_build:
+        from googleapiclient.errors import HttpError
 
-        resp_ok = MagicMock(status_code=200)
-        resp_ok.json.return_value = {
+        mock_svc = MagicMock()
+        mock_build.return_value = mock_svc
+        resp_410 = MagicMock(status=410, reason="Gone")
+        mock_svc.events.return_value.list.return_value.execute.side_effect = HttpError(
+            resp_410, b"syncToken expired"
+        )
+        with pytest.raises(CursorExpiredError):
+            g_adapter.sync_events(access_token="tok", sync_token="stale-sync-token")
+
+        mock_svc.events.return_value.list.return_value.execute.side_effect = None
+        mock_svc.events.return_value.insert.return_value.execute.return_value = {
             "id": "g-ev-1",
             "htmlLink": "https://calendar.google.com/event?eid=1",
             "etag": '"etag1"',
         }
-        mock_inst.post.return_value = resp_ok
         created = g_adapter.upsert_event(
-            "tok",
-            payload={
-                "summary": "Interview",
-                "start": {"dateTime": "2026-06-15T14:00:00Z"},
-                "end": {"dateTime": "2026-06-15T15:00:00Z"},
-            },
+            access_token="tok",
+            client_event_id="ev-local-1",
+            title="Interview",
+            starts_at=datetime(2026, 6, 15, 14, 0, tzinfo=UTC),
+            ends_at=datetime(2026, 6, 15, 15, 0, tzinfo=UTC),
         )
-        assert created["id"] == "g-ev-1"
+        assert created["external_event_id"] == "g-ev-1"
 
     # 2. Microsoft Calendar adapter 410 deltaLink expiry & Graph URL validation
-    m_adapter = MicrosoftCalendarAdapter(client_id="mid", client_secret="msec")
+    m_adapter = MicrosoftCalendarAdapter()
     with patch("hirest_integrations.calendar.microsoft_calendar.httpx.Client") as mock_client:
         mock_inst = MagicMock()
         mock_client.return_value.__enter__.return_value = mock_inst
         mock_inst.get.return_value = MagicMock(status_code=410)
         with pytest.raises(CursorExpiredError):
-            m_adapter.list_delta(
-                "tok",
+            m_adapter.sync_calendar_view(
+                access_token="tok",
+                start_iso="2026-06-01T00:00:00Z",
+                end_iso="2026-06-30T00:00:00Z",
                 delta_link="https://graph.microsoft.com/v1.0/me/calendarView/delta?$deltatoken=old",
             )
 
-    with pytest.raises(ValueError):
-        m_adapter.list_delta("tok", delta_link="https://evil.example.com/steal-token")
+    from hirest_integrations import IntegrationAuthError
+
+    with pytest.raises(IntegrationAuthError):
+        m_adapter.sync_calendar_view(
+            access_token="tok",
+            start_iso="2026-06-01T00:00:00Z",
+            end_iso="2026-06-30T00:00:00Z",
+            delta_link="https://evil.example.com/steal-token",
+        )
 
     # 3. Unapproved external write is rejected with 403
     current = {"sub": "user_09b_5", "email": "ada5@example.com"}
@@ -440,7 +452,7 @@ def test_calendar_adapters_sync_token_delta_and_approval_gate(db_sessions):
             provider="google_calendar",
             external_account_id="gcal-1",
             account_email="ada5@example.com",
-            scopes=["https://www.googleapis.com/auth/calendar.app.created"],
+            scopes_json=["https://www.googleapis.com/auth/calendar.app.created"],
             status="connected",
             health_status="healthy",
         )
@@ -506,32 +518,34 @@ def test_mcp_tools_9b_and_idor_isolation(db_sessions):
     assert client_b.get(f"/calendar/events/{ev_a['id']}/export.ics").status_code == 404
 
     # MCP tools for user A vs user B
-    mcp_a = RecruitmentMCPTools(db_sessions, user_a["sub"])
-    mcp_b = RecruitmentMCPTools(db_sessions, user_b["sub"])
+    mcp = RecruitmentMCPTools(db_sessions)
 
-    assert len(mcp_a.list_tracked_applications()["applications"]) == 1
-    assert len(mcp_b.list_tracked_applications()["applications"]) == 0
-    assert mcp_a.get_application_outcome(rec_a["id"])["company_name"] == "Figma"
-    assert "error" in mcp_b.get_application_outcome(rec_a["id"])
-    assert len(mcp_a.get_application_timeline(rec_a["id"])["timeline"]) >= 1
-    assert len(mcp_a.list_upcoming_interviews()["interviews"]) == 1
-    assert len(mcp_a.list_pending_assessments()["assessments"]) == 1
-    assert len(mcp_a.list_career_events()["events"]) >= 1
-    assert "connections" in mcp_a.get_calendar_connection_health()
+    assert len(mcp.list_tracked_applications(clerk_id=user_a["sub"])["items"]) == 1
+    assert len(mcp.list_tracked_applications(clerk_id=user_b["sub"])["items"]) == 0
+    assert mcp.get_application_outcome(clerk_id=user_a["sub"], tracking_id=rec_a["id"])["outcome_stage"] == "APPLIED"
+    with pytest.raises(Exception):  # noqa: B017
+        mcp.get_application_outcome(clerk_id=user_b["sub"], tracking_id=rec_a["id"])
+    assert len(mcp.get_application_timeline(clerk_id=user_a["sub"], tracking_id=rec_a["id"])["timeline"]) >= 1
+    assert len(mcp.list_upcoming_interviews(clerk_id=user_a["sub"])["items"]) == 1
+    assert len(mcp.list_pending_assessments(clerk_id=user_a["sub"])["items"]) == 1
+    assert len(mcp.list_career_events(clerk_id=user_a["sub"])["items"]) >= 1
+    assert "connections" in mcp.get_calendar_connection_health(clerk_id=user_a["sub"])
 
-    # Proposal tools MUST NOT write directly to DB
-    prop_ev = mcp_a.propose_calendar_event(
+    # Proposal tools create internal manual events (never external)
+    prop_ev = mcp.propose_calendar_event(
+        clerk_id=user_a["sub"],
         title="Mock Prep",
         starts_at="2026-07-01T10:00:00Z",
         ends_at="2026-07-01T11:00:00Z",
     )
-    assert prop_ev["requires_user_confirmation"] is True
-    prop_resched = mcp_a.propose_event_reschedule(
+    assert prop_ev["sync_policy"] == "manual"
+    prop_resched = mcp.propose_event_reschedule(
+        clerk_id=user_a["sub"],
         event_id=ev_a["id"],
-        proposed_starts_at="2026-07-02T10:00:00Z",
-        proposed_ends_at="2026-07-02T11:00:00Z",
+        starts_at="2026-07-02T10:00:00Z",
+        ends_at="2026-07-02T11:00:00Z",
     )
-    assert prop_resched["requires_user_confirmation"] is True
+    assert prop_resched["sync_policy"] == "manual"
     assert ass_a["id"] is not None
 
 

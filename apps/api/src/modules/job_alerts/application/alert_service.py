@@ -310,6 +310,14 @@ def evaluate_jobs_for_alerts(
     matches_created = 0
     notifications_created = 0
     eval_cache: dict[UUID, dict[UUID, MatchEvaluation]] = {}
+    notified_dedup_keys: set[str] = set()
+    existing_pairs = set(
+        db.execute(
+            select(JobAlertMatch.alert_rule_id, JobAlertMatch.job_id).where(
+                JobAlertMatch.job_id.in_([j.id for j in jobs])
+            )
+        ).all()
+    )
 
     for rule in rules:
         if rule.profile_id not in eval_cache:
@@ -335,17 +343,12 @@ def evaluate_jobs_for_alerts(
                 if rule.min_match_score > 0 and (score is None or score < rule.min_match_score):
                     continue
 
-            existing = db.scalar(
-                select(JobAlertMatch.id).where(
-                    JobAlertMatch.alert_rule_id == rule.id,
-                    JobAlertMatch.job_id == job.id,
-                )
-            )
-            if existing is not None:
+            if (rule.id, job.id) in existing_pairs:
                 continue
 
             notif_id = None
-            if rule.frequency == "immediate":
+            dedup_key = f"job_alert:{rule.profile_id}:{job.fingerprint}"
+            if rule.frequency == "immediate" and dedup_key not in notified_dedup_keys:
                 # Deduplicate across overlapping rules for the same canonical job fingerprint
                 notif = notif_svc.create_notification(
                     db,
@@ -354,7 +357,7 @@ def evaluate_jobs_for_alerts(
                     priority="normal",
                     title=f"New Job Match: {job.title} at {job.company_name}",
                     message="; ".join(decision.reasons[:3]),
-                    dedup_key=f"job_alert:{rule.profile_id}:{job.fingerprint}",
+                    dedup_key=dedup_key,
                     entity_type="job",
                     entity_id=str(job.id),
                     action_url="/jobs",
@@ -363,6 +366,7 @@ def evaluate_jobs_for_alerts(
                 )
                 if notif is not None:
                     notif_id = notif.id
+                    notified_dedup_keys.add(dedup_key)
                     notifications_created += 1
                     rule.last_notified_at = now
 

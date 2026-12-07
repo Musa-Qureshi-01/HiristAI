@@ -180,3 +180,17 @@ npm run gateway:check-types
 - `POST /api/v1/applications/{id}/approve`: Issue time-bounded `ApplicationApproval` (`approval_hash` over profile, job, destination, form schema, field values, answers, and document hashes).
 - `POST /api/v1/applications/{id}/submit`: Enqueue `submit_application_task` (`dry_run` or live approved execution). Uses hybrid deterministic + AIHawk LiteLLM execution and transitions to `SUBMITTED`, `SUBMISSION_UNCERTAIN` (never auto-retried), `MANUAL_ACTION_REQUIRED`, or `FAILED`.
 - `GET /api/v1/applications/{id}/events`: Returns immutable `ApplicationEvent` timeline; `SUBMITTED` events record `execution_mode`, `agent_steps`, and `tokens_used`.
+
+
+## TASK-09B & TASK-09C Endpoints & Event Catalog
+
+- **Tracker, Interviews & Calendar (`CORE_SERVICE_NAMES`: `tracker`, `interviews`, `calendar`):**
+  - `GET/POST /api/v1/tracker/tracker/applications`, `GET/PATCH /applications/{id}`, `POST /applications/{id}/transition`, `POST /applications/{id}/notes`
+  - `GET/POST /api/v1/interviews/interviews`, `PATCH /interviews/{id}`, `GET/POST /interviews/assessments`, `PATCH /interviews/assessments/{id}`
+  - `GET/POST /api/v1/calendar/calendar/events`, `PATCH /events/{id}`, `POST /events/{id}/cancel`, `POST /events/{id}/sync`, `GET /events/{id}/export.ics`
+- **Notifications, Alerts, Follow-ups & Reminders (`CORE_SERVICE_NAMES`: `notifications`, `job-alerts`, `followups`, `reminders`):**
+  - `GET /api/v1/notifications/notifications` (`unread_only`, `category`, `q`), `GET /unread-count`, `GET /stream` (SSE), `PATCH /{id}/read`, `PATCH /{id}/unread`, `POST /read-all`, `POST /{id}/archive`, `GET/PATCH /preferences`
+  - `GET/POST /api/v1/job-alerts/job-alerts`, `POST /preview`, `GET/PATCH/DELETE /{id}`, `POST /{id}/pause`, `POST /{id}/resume`, `GET /{id}/matches`
+  - `GET /api/v1/followups/followups` (`bucket`), `GET /{id}`, `POST/PATCH /{id}/draft`, `POST /{id}/copy`, `POST /{id}/snooze`, `POST /{id}/dismiss`, `POST /{id}/complete`
+  - `GET/POST /api/v1/reminders/reminders`, `PATCH/DELETE /{id}`
+- **Downstream Events Emitted (for TASK-09D):** `notification.created`, `notification.read`, `job_alert.created`, `job_alert.match_detected`, `followup.draft_created`, `followup.completed`, `reminder.delivered`, `digest.generated`.
