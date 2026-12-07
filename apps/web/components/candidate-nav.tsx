@@ -1,14 +1,19 @@
 import Link from "next/link";
 import { SignOutButton } from "@clerk/nextjs";
 
+import { NotificationBell } from "@/features/notifications/components/notification-bell";
+
 const destinations = [
   ["/dashboard", "Dashboard"],
   ["/jobs", "Browse jobs"],
+  ["/job-alerts", "Job Alerts"],
   ["/resumes", "Resume Studio"],
   ["/applications", "Applications"],
   ["/tracker", "Tracker"],
+  ["/follow-ups", "Follow-ups"],
   ["/interviews", "Interviews"],
   ["/calendar", "Calendar"],
+  ["/notifications", "Notifications"],
   ["/settings/integrations", "Integrations"],
 ] as const;
 
@@ -36,6 +41,7 @@ export function CandidateNav({ current }: { current: string }) {
             {label}
           </Link>
         ))}
+        <NotificationBell />
         <SignOutButton>
           <button className="cursor-pointer underline-offset-4 hover:underline">
             Sign out

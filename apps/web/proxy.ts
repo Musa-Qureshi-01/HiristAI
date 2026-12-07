@@ -37,6 +37,12 @@ export const config = {
     "/interviews/:path*",
     "/calendar",
     "/calendar/:path*",
+    "/notifications",
+    "/notifications/:path*",
+    "/job-alerts",
+    "/job-alerts/:path*",
+    "/follow-ups",
+    "/follow-ups/:path*",
     "/__clerk/:path*",
   ],
 };
