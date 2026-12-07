@@ -1,0 +1,12 @@
+pyproject.toml
+src/hirest_integrations/__init__.py
+src/hirest_integrations/contracts.py
+src/hirest_integrations/crypto.py
+src/hirest_integrations/google_adapter.py
+src/hirest_integrations/microsoft_adapter.py
+src/hirest_integrations/sanitizer.py
+src/hirest_integrations.egg-info/PKG-INFO
+src/hirest_integrations.egg-info/SOURCES.txt
+src/hirest_integrations.egg-info/dependency_links.txt
+src/hirest_integrations.egg-info/requires.txt
+src/hirest_integrations.egg-info/top_level.txt
