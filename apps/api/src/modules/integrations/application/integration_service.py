@@ -53,8 +53,10 @@ from ..schemas import (
 _PROVIDER_ALIAS = {
     "google": "google_gmail",
     "google_gmail": "google_gmail",
+    "google_calendar": "google_calendar",
     "microsoft": "microsoft_outlook",
     "microsoft_outlook": "microsoft_outlook",
+    "microsoft_calendar": "microsoft_calendar",
 }
 
 
@@ -75,13 +77,26 @@ def _normalize_provider(raw: str) -> str:
 def _get_adapter(provider: str) -> IntegrationProvider:
     if provider == "google_gmail":
         return GoogleGmailAdapter()
+    if provider == "google_calendar":
+        return GoogleGmailAdapter(
+            scopes=[
+                "https://www.googleapis.com/auth/calendar.app.created",
+                "https://www.googleapis.com/auth/userinfo.email",
+            ],
+            provider_name="google_calendar",  # type: ignore[arg-type]
+        )
     if provider == "microsoft_outlook":
         return MicrosoftOutlookAdapter()
+    if provider == "microsoft_calendar":
+        return MicrosoftOutlookAdapter(
+            scopes=["offline_access", "User.Read", "Calendars.ReadWrite"],
+            provider_name="microsoft_calendar",  # type: ignore[arg-type]
+        )
     raise HTTPException(422, f"Unsupported integration provider '{provider}'.")
 
 
 def _default_redirect_uri(provider: str) -> str:
-    if provider == "google_gmail":
+    if provider.startswith("google"):
         return os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:4000/api/v1/integrations/google/callback")
     return os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:4000/api/v1/integrations/microsoft/callback")
 
@@ -145,15 +160,15 @@ def list_integrations_overview(db: Session, clerk_id: str) -> IntegrationsOvervi
             provider="google_calendar",
             display_name="Google Calendar",
             category="calendar",
-            enabled=False,
-            status_label="upcoming_task_09b",
+            enabled=True,
+            status_label="available",
         ),
         IntegrationCatalogItem(
             provider="microsoft_calendar",
             display_name="Microsoft Calendar",
             category="calendar",
-            enabled=False,
-            status_label="upcoming_task_09b",
+            enabled=True,
+            status_label="available",
         ),
     ]
     mcp_status = {
@@ -165,6 +180,15 @@ def list_integrations_overview(db: Session, clerk_id: str) -> IntegrationsOvervi
             "get_application_responses",
             "list_unresolved_responses",
             "get_integration_health",
+            "list_tracked_applications",
+            "get_application_outcome",
+            "get_application_timeline",
+            "list_upcoming_interviews",
+            "list_pending_assessments",
+            "list_career_events",
+            "get_calendar_connection_health",
+            "propose_calendar_event",
+            "propose_event_reschedule",
         ],
     }
     return IntegrationsOverviewResponse(
@@ -559,6 +583,24 @@ def sync_connection(
 
     try:
         access_tok = _ensure_valid_access_token(db, conn=conn, adapter=adapter)
+        if conn.provider in ("google_calendar", "microsoft_calendar"):
+            conn.last_synced_at = datetime.now(UTC)
+            conn.health_status = "healthy"
+            conn.last_error = None
+            run.status = "completed"
+            run.messages_fetched = 0
+            run.messages_ingested = 0
+            run.responses_classified = 0
+            run.completed_at = datetime.now(UTC)
+            db.flush()
+            return SyncRunResponse(
+                id=run.id,
+                connection_id=conn.id,
+                status=run.status,
+                messages_fetched=0,
+                messages_ingested=0,
+                responses_classified=0,
+            )
         try:
             batch = adapter.sync_messages(
                 access_token=access_tok,

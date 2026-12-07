@@ -18,11 +18,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from .modules.applications.router import router as applications_router
+from .modules.calendar.router import router as calendar_router
 from .modules.integrations.router import router as integrations_router
+from .modules.interviews.router import router as interviews_router
 from .modules.job_search.api import router as jobs_router
 from .modules.matching.router import router as matching_router
 from .modules.response_intelligence.router import email_router, responses_router
 from .modules.resumes.router import router as resumes_router
+from .modules.tracking.router import router as tracking_router
 from .modules.user.config import database_url, required, service_url
 from .modules.user.routes import router
 
@@ -63,10 +66,13 @@ app.include_router(router)
 app.include_router(jobs_router)
 app.include_router(matching_router)
 app.include_router(applications_router)
-app.include_router(resumes_router)
 app.include_router(integrations_router)
 app.include_router(email_router)
 app.include_router(responses_router)
+app.include_router(tracking_router)
+app.include_router(interviews_router)
+app.include_router(calendar_router)
+app.include_router(resumes_router)
 
 
 def failure(request: Request, status: int, message: str, headers=None):
