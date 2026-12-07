@@ -150,3 +150,15 @@ from .tracking_models import (  # noqa: E402, F401
     InterviewRound,
     RecruitmentOutcomeEvent,
 )
+from .notification_models import (  # noqa: E402, F401
+    DigestRun,
+    FollowupDraft,
+    FollowupSchedule,
+    JobAlertMatch,
+    JobAlertRule,
+    Notification,
+    NotificationConsumerReceipt,
+    NotificationDelivery,
+    NotificationPreference,
+    NotificationSchedule,
+)
