@@ -54,6 +54,12 @@ def sync_tracking() -> dict:
 @shared_task(name="hirest_workers.tasks.scheduled.dispatch_notifications")
 def dispatch_notifications() -> dict:
     """Periodic due reminder & notification dispatch (1 min cadence)."""
+    import os
+
+    if os.getenv("DATABASE_URL") or os.getenv("DATABASE_URI"):
+        from hirest_workers.tasks.notifications import dispatch_due_work
+
+        return dispatch_due_work()
     return TaskResult(
         task_id="beat:notifications", status="ok", detail="Notification dispatch ready."
     ).model_dump()

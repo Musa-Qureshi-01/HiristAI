@@ -165,6 +165,19 @@ def reconcile_outbox(batch_size: int = 50) -> dict:
                         from hirest_workers.tasks.matching import embed_new_jobs
 
                         embed_new_jobs.apply_async(args=(20,), queue="enrichment")
+                    try:
+                        from src.modules.notifications.application.event_consumer import (
+                            consume_outbox_event,
+                        )
+
+                        consume_outbox_event(
+                            db,
+                            event_id=str(ev.id),
+                            event_type=ev.event_type,
+                            payload=ev.payload or {},
+                        )
+                    except ImportError:
+                        pass
                     ev.status = "completed"
                     processed += 1
                 except (ImportError, OSError, RuntimeError) as exc:

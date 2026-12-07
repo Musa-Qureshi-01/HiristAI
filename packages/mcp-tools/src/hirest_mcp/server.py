@@ -95,5 +95,66 @@ def create_mcp_server(tools: RecruitmentMCPTools) -> FastMCP:
             clerk_id=clerk_id, event_id=event_id, starts_at=starts_at, ends_at=ends_at
         )
 
+    @mcp.tool()
+    def list_unread_notifications(clerk_id: str, limit: int = 20) -> dict:
+        """List unread candidate notifications."""
+        return tools.list_unread_notifications(clerk_id=clerk_id, limit=limit)
+
+    @mcp.tool()
+    def get_notification_summary(clerk_id: str) -> dict:
+        """Return unread count and digest preference summary."""
+        return tools.get_notification_summary(clerk_id=clerk_id)
+
+    @mcp.tool()
+    def list_job_alerts(clerk_id: str) -> dict:
+        """List configured job alerts for the candidate."""
+        return tools.list_job_alerts(clerk_id=clerk_id)
+
+    @mcp.tool()
+    def get_job_alert_matches(clerk_id: str, alert_id: str) -> dict:
+        """List matched jobs for a specific job alert."""
+        return tools.get_job_alert_matches(clerk_id=clerk_id, alert_id=alert_id)
+
+    @mcp.tool()
+    def list_followups_due(clerk_id: str) -> dict:
+        """List due application follow-ups."""
+        return tools.list_followups_due(clerk_id=clerk_id)
+
+    @mcp.tool()
+    def get_followup_context(clerk_id: str, followup_id: str) -> dict:
+        """Retrieve application context and draft status for a follow-up."""
+        return tools.get_followup_context(clerk_id=clerk_id, followup_id=followup_id)
+
+    @mcp.tool()
+    def draft_application_followup(clerk_id: str, followup_id: str, extra_context: str = "") -> dict:
+        """Generate a grounded follow-up draft (never sends email)."""
+        return tools.draft_application_followup(
+            clerk_id=clerk_id, followup_id=followup_id, extra_context=extra_context
+        )
+
+    @mcp.tool()
+    def list_upcoming_deadlines(clerk_id: str) -> dict:
+        """List upcoming interview and assessment deadlines."""
+        return tools.list_upcoming_deadlines(clerk_id=clerk_id)
+
+    @mcp.tool()
+    def list_scheduled_reminders(clerk_id: str) -> dict:
+        """List pending scheduled reminders."""
+        return tools.list_scheduled_reminders(clerk_id=clerk_id)
+
+    @mcp.tool()
+    def propose_job_alert(
+        clerk_id: str, name: str, target_titles: list[str] | None = None, frequency: str = "daily"
+    ) -> dict:
+        """Propose a validated job alert configuration without activating it."""
+        return tools.propose_job_alert(
+            clerk_id=clerk_id, name=name, target_titles=target_titles, frequency=frequency
+        )
+
+    @mcp.tool()
+    def propose_reminder(clerk_id: str, title: str, due_at: str) -> dict:
+        """Propose a reminder without persisting until confirmed."""
+        return tools.propose_reminder(clerk_id=clerk_id, title=title, due_at=due_at)
+
     return mcp
 
