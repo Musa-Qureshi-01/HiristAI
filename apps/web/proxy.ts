@@ -43,6 +43,8 @@ export const config = {
     "/job-alerts/:path*",
     "/follow-ups",
     "/follow-ups/:path*",
+    "/analytics",
+    "/analytics/:path*",
     "/__clerk/:path*",
   ],
 };

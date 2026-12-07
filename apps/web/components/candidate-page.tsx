@@ -1,7 +1,9 @@
 import { auth } from "@clerk/nextjs/server";
 import { SignOutButton } from "@clerk/nextjs";
 import { redirect } from "next/navigation";
+import { CandidateNav } from "./candidate-nav";
 import { ProfileEditor } from "./profile-editor";
+import { UnifiedDashboard } from "@/features/dashboard/components/unified-dashboard";
 import { PersonalizedFeed } from "@/features/personalization/components/personalized-feed";
 import { Button } from "./ui/button";
 import { profileUrl, type Profile } from "@/lib/profile";
@@ -56,39 +58,29 @@ export async function CandidatePage({
   }
   if (!dashboard && profile.complete) redirect("/dashboard");
   return (
-    <main className="mx-auto max-w-2xl px-5 py-10 md:py-16">
-      <div className="mb-10 flex items-center justify-between border-b border-border pb-4">
-        <a href="/" className="wordmark">
-          Hirist<span className="italic">AI</span>
-        </a>
-        <div className="flex items-center gap-2">
-          {dashboard && (
-            <>
-              <Button variant="ghost" size="sm" asChild>
-                <a href="/applications">Applications</a>
-              </Button>
-              <Button variant="ghost" size="sm" asChild>
-                <a href="/resumes">Resume Studio</a>
-              </Button>
-              <Button variant="ghost" size="sm" asChild>
-                <a href="/jobs">Browse jobs</a>
-              </Button>
-            </>
-          )}
+    <main className={dashboard ? "mx-auto max-w-6xl px-5 py-6 md:py-10" : "mx-auto max-w-2xl px-5 py-10 md:py-16"}>
+      {dashboard ? (
+        <CandidateNav current="/dashboard" />
+      ) : (
+        <div className="mb-10 flex items-center justify-between border-b border-border pb-4">
+          <a href="/" className="wordmark">
+            Hirist<span className="italic">AI</span>
+          </a>
           <SignOutButton>
             <Button variant="ghost" size="sm">Sign out</Button>
           </SignOutButton>
         </div>
-      </div>
+      )}
       <h1 className="heading-sub">
-        {dashboard ? "Candidate dashboard" : "Set up your job search"}
+        {dashboard ? "Candidate command center" : "Set up your job search"}
       </h1>
       <p className="mt-2 mb-8 text-sm text-muted-foreground">
         {dashboard
-          ? "Manage your job preferences and résumé."
+          ? "Review urgent actions, application metrics, matched jobs, and your résumé."
           : "Tell us which roles you’re looking for, then add your résumé to finish setup."}
       </p>
       {notification}
+      {dashboard && <UnifiedDashboard />}
       <ProfileEditor initial={profile} dashboard={dashboard} />
       {dashboard && <PersonalizedFeed />}
     </main>
