@@ -6,6 +6,10 @@ const destinations = [
   ["/jobs", "Browse jobs"],
   ["/resumes", "Resume Studio"],
   ["/applications", "Applications"],
+  ["/tracker", "Tracker"],
+  ["/interviews", "Interviews"],
+  ["/calendar", "Calendar"],
+  ["/settings/integrations", "Integrations"],
 ] as const;
 
 export function CandidateNav({ current }: { current: string }) {
