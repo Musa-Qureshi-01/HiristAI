@@ -19,12 +19,16 @@ from starlette.exceptions import HTTPException
 
 from .modules.applications.router import router as applications_router
 from .modules.calendar.router import router as calendar_router
+from .modules.followups.router import router as followups_router
 from .modules.integrations.router import router as integrations_router
 from .modules.interviews.router import router as interviews_router
+from .modules.job_alerts.router import router as job_alerts_router
 from .modules.job_search.api import router as jobs_router
 from .modules.matching.router import router as matching_router
+from .modules.notifications.router import router as notifications_router
 from .modules.response_intelligence.router import email_router, responses_router
 from .modules.resumes.router import router as resumes_router
+from .modules.scheduling.router import router as reminders_router
 from .modules.tracking.router import router as tracking_router
 from .modules.user.config import database_url, required, service_url
 from .modules.user.routes import router
@@ -72,6 +76,10 @@ app.include_router(responses_router)
 app.include_router(tracking_router)
 app.include_router(interviews_router)
 app.include_router(calendar_router)
+app.include_router(notifications_router)
+app.include_router(job_alerts_router)
+app.include_router(followups_router)
+app.include_router(reminders_router)
 app.include_router(resumes_router)
 
 

@@ -1,0 +1,1 @@
+"""Job Alert Intelligence module."""

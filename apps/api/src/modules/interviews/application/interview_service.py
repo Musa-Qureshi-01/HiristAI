@@ -174,6 +174,18 @@ def create_interview(db: Session, clerk_id: str, payload: InterviewCreateRequest
         payload={"profile_id": str(profile.id), "interview_id": str(iv.id), "tracking_id": str(rec.id)},
         idem_key=f"iv:scheduled:{iv.id}",
     )
+    from ...scheduling.application import reminder_service as rem_svc
+
+    rem_svc.schedule_entity_reminders(
+        db,
+        profile_id=profile.id,
+        entity_type="interview",
+        entity_id=str(iv.id),
+        entity_version=1,
+        title=f"{rec.company_name}: {iv.title}",
+        starts_at=iv.starts_at,
+        action_url="/interviews",
+    )
     db.flush()
     return _iv_to_view(db, iv)
 
@@ -222,6 +234,22 @@ def update_interview(db: Session, clerk_id: str, interview_id: UUID, payload: In
         ce.location = iv.location
         ce.status = "CANCELLED" if iv.status == "CANCELLED" else "CONFIRMED"
         ce.version += 1
+
+    from ...scheduling.application import reminder_service as rem_svc
+
+    if iv.status == "CANCELLED":
+        rem_svc.cancel_entity_reminders(db, entity_type="interview", entity_id=str(iv.id))
+    elif rescheduled:
+        rem_svc.schedule_entity_reminders(
+            db,
+            profile_id=profile.id,
+            entity_type="interview",
+            entity_id=str(iv.id),
+            entity_version=ce.version if ce is not None else 2,
+            title=iv.title,
+            starts_at=iv.starts_at,
+            action_url="/interviews",
+        )
 
     ev_type = (
         "interview.cancelled"
