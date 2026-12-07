@@ -140,3 +140,13 @@ from .integration_models import (  # noqa: E402, F401
     ResponseApplicationLink,
     ResponseClassification,
 )
+from .tracking_models import (  # noqa: E402, F401
+    ApplicationNote,
+    ApplicationTrackingRecord,
+    Assessment,
+    CalendarEventBinding,
+    CalendarSyncCursor,
+    CareerEvent,
+    InterviewRound,
+    RecruitmentOutcomeEvent,
+)
