@@ -110,7 +110,7 @@ export async function JobsBoard({
             ...Object.fromEntries(filter),
             page,
             ...(dashboard
-              ? { role: filter.get("role") || roles, sort: "match" }
+              ? { role: filter.get("role") || roles[0], sort: "match" }
               : {}),
           }),
         );
