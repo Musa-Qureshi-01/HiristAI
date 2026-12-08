@@ -68,6 +68,28 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="HiristAI Core", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+async def ready(request: Request):
+    state = request.app.state
+    if state.readiness_job is None or state.readiness_job.done():
+        # Keep the worker's future until the connection closes, even if the client times out.
+        state.readiness_job = state.readiness_executor.submit(state.readiness.check)
+        result = asyncio.wrap_future(state.readiness_job)
+        done, _ = await asyncio.wait({result}, timeout=READINESS_DEADLINE)
+        if done and result.result():
+            return {"status": "ok"}
+    raise HTTPException(
+        503, "The database is unavailable or its schema is out of date."
+    )
+
+
 app.include_router(router)
 app.include_router(jobs_router)
 app.include_router(matching_router)
@@ -136,23 +158,3 @@ async def private_response(request: Request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "private, no-store"
     return response
-
-
-@app.get("/health")
-async def health():
-    return {"status": "ok"}
-
-
-@app.get("/ready")
-async def ready(request: Request):
-    state = request.app.state
-    if state.readiness_job is None or state.readiness_job.done():
-        # Keep the worker's future until the connection closes, even if the client times out.
-        state.readiness_job = state.readiness_executor.submit(state.readiness.check)
-        result = asyncio.wrap_future(state.readiness_job)
-        done, _ = await asyncio.wait({result}, timeout=READINESS_DEADLINE)
-        if done and result.result():
-            return {"status": "ok"}
-    raise HTTPException(
-        503, "The database is unavailable or its schema is out of date."
-    )

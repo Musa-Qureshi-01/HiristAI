@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, TypeVar
 
 from dotenv import load_dotenv
@@ -87,9 +88,15 @@ class AIGateway:
     @classmethod
     def from_env(cls, env_file: str | None = ".env") -> AIGateway:
         """Load environment variables (e.g. GROQ_API_KEY) and build a configured gateway."""
+        package_env = Path(__file__).resolve().parents[2] / ".env"
         if env_file:
             load_dotenv(env_file, override=False)
-        config = GatewayConfig(_env_file=env_file) if env_file else GatewayConfig()
+        if env_file == ".env" and package_env.is_file():
+            load_dotenv(package_env, override=False)
+        resolved_env = env_file
+        if env_file == ".env" and not Path(env_file).is_file() and package_env.is_file():
+            resolved_env = str(package_env)
+        config = GatewayConfig(_env_file=resolved_env) if resolved_env else GatewayConfig()
         return cls(config=config)
 
     def _build_request(
