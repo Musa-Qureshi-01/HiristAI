@@ -83,7 +83,12 @@ def _make_app(db_sessions, current_clerk: dict[str, str]) -> FastAPI:
     app.include_router(job_alerts_router)
     app.include_router(followups_router)
     app.include_router(reminders_router)
-    app.dependency_overrides[claims] = lambda: {"sub": current_clerk["sub"], "email": current_clerk["email"]}
+    app.dependency_overrides[claims] = lambda: {
+        "sub": current_clerk["sub"],
+        "email": current_clerk["email"],
+        "sid": "sess_1",
+        "scope": ["user:request"],
+    }
     return app
 
 

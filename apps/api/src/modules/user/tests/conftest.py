@@ -28,7 +28,7 @@ def docker(*args):
 
 @contextmanager
 def docker_database():
-    image = os.environ.get("TEST_POSTGRES_IMAGE", "postgres:18")
+    image = os.environ.get("TEST_POSTGRES_IMAGE", "pgvector/pgvector:pg17")
     password = uuid4().hex
     container = docker(
         "run",

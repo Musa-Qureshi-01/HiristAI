@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, inspect, make_url, text
 def test_packaged_history_preserves_existing_revision(database):
     url = make_url(database).set(drivername="postgresql+psycopg")
     schema_name = "resume_migration_" + uuid4().hex
-    url = url.update_query_dict({"options": f"-csearch_path={schema_name}"})
+    url = url.update_query_dict({"options": f"-csearch_path={schema_name},public"})
     config = migration_config()
     config.attributes["url"] = url
     engine = create_engine(url)
