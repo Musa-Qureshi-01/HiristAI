@@ -8,7 +8,7 @@ import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import redis
 from celery import shared_task
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def _ensure_api_on_path() -> None:
-    api_root = Path(__file__).resolve().parents[4] / "apps" / "api"
+    api_root = Path(__file__).resolve().parents[5] / "apps" / "api"
     if str(api_root) not in sys.path:
         sys.path.insert(0, str(api_root))
 
@@ -65,14 +65,16 @@ def discover_all_sources() -> dict:
 
         from hiristai_database.job_models import JobSource
         from sqlalchemy import select
-        from src.modules.jobs.ingestion import run_source_discovery
+        from src.modules.job_search import run_source_discovery
 
         engine, sessions = _get_session_factory()
         runs = 0
         created = 0
         try:
             with sessions.begin() as db:
-                sources = db.scalars(select(JobSource).where(JobSource.enabled.is_(True))).all()
+                sources = db.scalars(select(JobSource).where(
+                    JobSource.enabled.is_(True), JobSource.source_kind == "general",
+                )).all()
                 for source in sources:
                     run = run_source_discovery(db, source)
                     runs += 1
@@ -80,6 +82,72 @@ def discover_all_sources() -> dict:
             return {"status": "ok", "sources_processed": runs, "jobs_created": created}
         finally:
             engine.dispose()
+
+
+def _company_collection_enabled() -> bool:
+    from hirest_workers.config import WorkerConfig
+
+    cfg = WorkerConfig()
+    return cfg.company_dispatch_enabled and cfg.company_collection_enabled
+
+
+@shared_task(name="hirest_workers.tasks.jobs.dispatch_due_company_sources")
+def dispatch_due_company_sources() -> dict:
+    _ensure_api_on_path()
+    from src.modules.job_search.discovery.company_execution import (
+        PUBLICATION_LEASE,
+        CompanyExecution,
+    )
+
+    if not _company_collection_enabled():
+        return {"status": "disabled", "published": 0, "publish_failures": 0}
+
+    def publish(claim):
+        app = run_company_source.app
+        options = {
+            **app.conf.broker_transport_options,
+            "socket_connect_timeout": 2,
+            "socket_timeout": 3,
+            "retry_on_timeout": False,
+        }
+        with app.connection_for_write(transport_options=options) as connection:
+            run_company_source.apply_async(
+                args=(str(claim.source_id), str(claim.run_id), claim.fence),
+                expires=int(PUBLICATION_LEASE.total_seconds()), retry=False, connection=connection,
+            )
+
+    engine, sessions = _get_session_factory()
+    try:
+        return CompanyExecution(sessions, enabled=_company_collection_enabled).dispatch(publish)
+    finally:
+        engine.dispose()
+
+
+@shared_task(name="hirest_workers.tasks.jobs.run_company_source", soft_time_limit=150, time_limit=180)
+def run_company_source(source_id: str, run_id: str, fence: int) -> dict:
+    _ensure_api_on_path()
+    from src.modules.job_search.discovery.company_execution import Claim, CompanyExecution
+
+    if not _company_collection_enabled():
+        return {"status": "disabled", "run_id": run_id}
+    engine, sessions = _get_session_factory()
+    try:
+        status = CompanyExecution(sessions, enabled=_company_collection_enabled).execute(Claim(UUID(source_id), UUID(run_id), fence))
+        return {"status": status, "run_id": run_id}
+    finally:
+        engine.dispose()
+
+
+@shared_task(name="hirest_workers.tasks.jobs.revoke_company_claims")
+def revoke_company_claims() -> dict:
+    _ensure_api_on_path()
+    from src.modules.job_search.discovery.company_execution import CompanyExecution
+
+    engine, sessions = _get_session_factory()
+    try:
+        return {"status": "ok", "revoked": CompanyExecution(sessions, enabled=_company_collection_enabled).revoke_claims()}
+    finally:
+        engine.dispose()
 
 
 @shared_task(name="hirest_workers.tasks.jobs.verify_stale_jobs")
@@ -92,20 +160,24 @@ def verify_stale_jobs(batch_size: int = 25) -> dict:
 
         from hiristai_database.job_models import Job
         from sqlalchemy import select
-        from src.modules.jobs.ingestion import verify_job_availability
+        from src.modules.job_search import verify_job_availability
 
         engine, sessions = _get_session_factory()
         checked = 0
         expired = 0
         try:
             with sessions.begin() as db:
-                jobs = db.scalars(
-                    select(Job)
+                job_ids = db.scalars(
+                    select(Job.id)
                     .where(Job.status == "active")
                     .order_by(Job.last_verified_at.asc().nullsfirst())
                     .limit(batch_size)
                 ).all()
-                for job in jobs:
+            for job_id in job_ids:
+                with sessions.begin() as db:
+                    job = db.get(Job, job_id)
+                    if job is None or job.status != "active":
+                        continue
                     log = verify_job_availability(db, job)
                     checked += 1
                     if log.outcome == "expired":

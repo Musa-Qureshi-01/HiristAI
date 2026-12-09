@@ -8,6 +8,10 @@ const environmentSchema = z
       .default("development"),
     CORE_API_URL: z.string().url(),
     CORE_SERVICE_NAMES: z.string().min(1),
+    JOB_SEARCH_OPERATOR_USER_IDS: z.string().default("").refine(
+      (value) => [...parseNameList(value)].every((id) => /^user_[A-Za-z0-9]+$/.test(id)),
+      "Expected comma-separated Clerk user IDs.",
+    ),
     AI_SERVICE_NAMES: z.string().default(""),
     AI_SERVICE_URLS: z.string().default("{}"),
     CORE_API_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
@@ -51,6 +55,7 @@ export type GatewayConfig = {
   nodeEnv: "development" | "test" | "staging" | "production";
   coreApiUrl: string;
   coreServiceNames: Set<string>;
+  jobSearchOperatorUserIds?: ReadonlySet<string>;
   aiServiceNames: Set<string>;
   aiServiceUrls: Map<string, string>;
   coreApiTimeoutMs: number;
@@ -125,6 +130,7 @@ export function loadGatewayConfig(
     nodeEnv: parsed.data.NODE_ENV,
     coreApiUrl: parsed.data.CORE_API_URL,
     coreServiceNames: parseNameList(parsed.data.CORE_SERVICE_NAMES),
+    jobSearchOperatorUserIds: parseNameList(parsed.data.JOB_SEARCH_OPERATOR_USER_IDS),
     aiServiceNames: parseNameList(parsed.data.AI_SERVICE_NAMES),
     aiServiceUrls: parseAiServiceUrls(parsed.data.AI_SERVICE_URLS),
     coreApiTimeoutMs: parsed.data.CORE_API_TIMEOUT_MS,

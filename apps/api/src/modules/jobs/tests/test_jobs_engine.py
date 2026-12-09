@@ -13,6 +13,8 @@ from hiristai_database.job_models import Job, JobSource, JobSourceMapping
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
+from src.modules.jobs import ingestion as legacy_ingestion
 from src.modules.jobs.contracts import ProviderFetchResult, RawJobPosting
 from src.modules.jobs.enrichment import enrich_job_record
 from src.modules.jobs.ghost_signals import compute_ghost_risk_signals
@@ -44,7 +46,13 @@ def db_sessions():
         engine.dispose()
 
 
-def test_ssrf_url_validation_and_redirect_blocking() -> None:
+@pytest.fixture
+def fixture_dns(monkeypatch):
+    from src.modules.job_search import security
+
+    monkeypatch.setattr(security, "_resolve_host_ips", lambda _host, _port: ("93.184.216.34",))
+
+def test_ssrf_url_validation_and_redirect_blocking(fixture_dns) -> None:
     for bad in (
         "http://127.0.0.1/admin",
         "http://169.254.169.254/latest/meta-data/",
@@ -81,7 +89,7 @@ def test_html_sanitization_strips_xss_and_scripts() -> None:
     assert "Python & PostgreSQL." in clean
 
 
-def test_cross_source_deduplication_and_enrichment_cache(db_sessions) -> None:
+def test_cross_source_deduplication_and_enrichment_cache(db_sessions, fixture_dns) -> None:
     assert (
         canonicalize_url("https://boards.greenhouse.io/acme/jobs/123/?utm_source=x&gh_src=y")
         == "https://boards.greenhouse.io/acme/jobs/123"
@@ -144,7 +152,62 @@ def test_cross_source_deduplication_and_enrichment_cache(db_sessions) -> None:
         assert len(mappings) == 2
 
 
-def test_circuit_breaker_and_verification_safety(db_sessions) -> None:
+def test_legacy_ingestion_starts_unverified_and_preserves_probe_history(db_sessions, monkeypatch) -> None:
+    class StaticProvider:
+        provider_type = "greenhouse"
+
+        def fetch_jobs(self, board_token_or_url: str, *, config=None) -> ProviderFetchResult:
+            posting = RawJobPosting(
+                external_id="legacy-101",
+                title="Backend Engineer",
+                company_name="Legacy Acme",
+                source_url="https://boards.greenhouse.io/legacy-acme/jobs/101",
+                location_raw="Bengaluru, India",
+                description_html_or_text="Build backend services.",
+            )
+            return ProviderFetchResult(provider_type="greenhouse", jobs=[posting])
+
+    monkeypatch.setattr(legacy_ingestion, "validate_outbound_url", lambda url: None)
+    monkeypatch.setattr(
+        legacy_ingestion,
+        "safe_http_get",
+        lambda url, client=None: httpx.Response(200),
+    )
+
+    with db_sessions.begin() as db:
+        source = JobSource(
+            name="Legacy Acme Greenhouse",
+            provider_type="greenhouse",
+            board_token_or_url="legacy-acme",
+        )
+        db.add(source)
+        db.flush()
+
+        first_run = run_source_discovery(db, source, provider=StaticProvider())
+        assert first_run.jobs_created == 1
+        job = db.scalar(
+            select(Job).where(
+                Job.canonical_url == "https://boards.greenhouse.io/legacy-acme/jobs/101"
+            )
+        )
+        assert job is not None
+        original_id = job.id
+        assert job.verification_status == "unverified"
+        assert job.last_verified_at is None
+
+        log = verify_job_availability(db, job)
+        assert log.outcome == "active"
+        verified_at = job.last_verified_at
+        assert verified_at is not None
+
+        replay = run_source_discovery(db, source, provider=StaticProvider())
+        assert replay.jobs_created == 0
+        assert job.id == original_id
+        assert job.verification_status == "verified"
+        assert job.last_verified_at == verified_at
+
+
+def test_circuit_breaker_and_verification_safety(db_sessions, fixture_dns) -> None:
     class BrokenProvider:
         provider_type = "greenhouse"
 

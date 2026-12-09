@@ -103,6 +103,12 @@ def create_celery_app(config: WorkerConfig | None = None) -> Celery:
             },
         },
     )
+    if cfg.company_dispatch_enabled:
+        app.conf.beat_schedule["company-source-dispatch"] = {
+            "task": "hirest_workers.tasks.jobs.dispatch_due_company_sources",
+            "schedule": 60,
+            "options": {"expires": 60},
+        }
     return app
 
 

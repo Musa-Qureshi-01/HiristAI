@@ -1,5 +1,7 @@
 """Add the curated company career-search directory."""
 
+from uuid import uuid4
+
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
@@ -45,7 +47,10 @@ def upgrade():
     op.add_column("companies", sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.true()))
     op.add_column("companies", sa.Column("notes", sa.Text(), nullable=True))
 
-    bind = op.get_bind()
+    seed_companies(op.get_bind(), jsonb)
+
+
+def seed_companies(bind, jsonb):
     companies = sa.table(
         "companies",
         sa.column("id", sa.Uuid()),
@@ -58,17 +63,12 @@ def upgrade():
         sa.column("career_source_status", sa.String(24)),
         sa.column("enabled", sa.Boolean()),
     )
-    from uuid import uuid4
-    from sqlalchemy import text
-
     for name, sectors in COMPANIES:
         normalized = " ".join("".join(ch.lower() if ch.isalnum() else " " for ch in name).split())
-        exists = bind.execute(
-            text("SELECT id FROM companies WHERE normalized_name = :key"), {"key": normalized}
-        ).first()
+        exists = bind.scalar(sa.select(companies.c.id).where(companies.c.normalized_name == normalized))
         if exists:
             # Companies may already exist because earlier job ingestion auto-created them.
-            bind.execute(companies.update().where(companies.c.id == exists.id).values(sectors=sectors))
+            bind.execute(companies.update().where(companies.c.id == exists).values(sectors=sectors))
             continue
         bind.execute(companies.insert().values(
             id=uuid4(), name=name, normalized_name=normalized, region="global", sectors=sectors,

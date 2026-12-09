@@ -7,8 +7,8 @@ from typing import Any
 
 import httpx
 
-from .contracts import ProviderFetchResult, RawJobPosting
 from ..security import safe_http_get
+from .contracts import ProviderFetchResult, RawJobPosting
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -41,20 +41,25 @@ class GreenhouseProvider:
         payload = response.json()
 
         company_name = (config or {}).get("company_name") or token.replace("-", " ").title()
-        jobs: list[RawJobPosting] = []
-        for item in payload.get("jobs", []):
-            location = (item.get("location") or {}).get("name")
-            jobs.append(
-                RawJobPosting(
-                    external_id=str(item["id"]),
-                    title=str(item.get("title") or "").strip(),
-                    company_name=company_name,
-                    source_url=str(item.get("absolute_url") or ""),
-                    apply_url=str(item.get("absolute_url") or ""),
-                    location_raw=location,
-                    description_html_or_text=str(item.get("content") or ""),
-                    posted_at=_parse_iso(item.get("updated_at")),
-                    raw_metadata={"departments": [d.get("name") for d in item.get("departments", [])]},
-                )
-            )
+        jobs = [self.parse_posting(item, company_name) for item in payload.get("jobs", [])]
         return ProviderFetchResult(provider_type=self.provider_type, jobs=jobs)
+
+    @staticmethod
+    def parse_posting(item: dict, company_name: str) -> RawJobPosting:
+        location = (item.get("location") or {}).get("name")
+        return RawJobPosting(
+            external_id=str(item["id"]),
+            title=str(item.get("title") or "").strip(),
+            company_name=company_name,
+            source_url=str(item.get("absolute_url") or ""),
+            apply_url=str(item.get("absolute_url") or ""),
+            location_raw=location,
+            description_html_or_text=str(item.get("content") or ""),
+            posted_at=_parse_iso(item.get("updated_at")),
+            raw_metadata={"departments": [d.get("name") for d in item.get("departments", [])]},
+        )
+
+    def fetch_company_jobs(self, token: str, *, config: dict | None = None) -> ProviderFetchResult:
+        from .ats_snapshots import fetch_ats_snapshot
+
+        return fetch_ats_snapshot(self.provider_type, token, self.parse_posting, config, self._client)

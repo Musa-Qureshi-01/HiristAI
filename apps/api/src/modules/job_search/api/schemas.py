@@ -45,6 +45,7 @@ class DiscoveryRunView(BaseModel):
     jobs_deduped: int
     duration_ms: float | None
     error_message: str | None
+    extraction_evidence: dict | None = None
 
 
 class JobSummaryView(BaseModel):

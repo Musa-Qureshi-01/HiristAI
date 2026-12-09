@@ -100,7 +100,9 @@ def suggest_titles(
 ):
     with request.app.state.sessions.begin() as db:
         stmt = select(Job.title).where(
-            Job.status == "active", Job.title.icontains(q.strip(), autoescape=True)
+            Job.status == "active",
+            Job.verification_status == "verified",
+            Job.title.icontains(q.strip(), autoescape=True),
         )
         return list(db.scalars(stmt.distinct().order_by(Job.title).limit(12)))
 

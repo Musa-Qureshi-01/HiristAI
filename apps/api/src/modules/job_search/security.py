@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import ipaddress
 import re
 import socket
-from functools import lru_cache
-from urllib.parse import urljoin, urlparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from threading import BoundedSemaphore
+from time import monotonic
 
 import httpx
 
 MAX_RESPONSE_BYTES = 20 * 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 15.0
 MAX_REDIRECTS = 3
+_FETCH_SLOTS = BoundedSemaphore(8)
+_DNS_SLOTS = BoundedSemaphore(8)
+_DNS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="job-search-dns")
 
 _METADATA_HOSTS = {
     "metadata.google.internal",
@@ -34,50 +40,166 @@ class UnsafeUrlError(ValueError):
 
 def _is_blocked_ip(ip_str: str) -> bool:
     ip = ipaddress.ip_address(ip_str)
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or ip.is_multicast or ip.is_reserved
 
 
-@lru_cache(maxsize=512)
 def _resolve_host_ips(host: str, port: int) -> tuple[str, ...]:
     try:
-        infos = socket.getaddrinfo(host, port)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise UnsafeUrlError(f"DNS resolution failed for {host}: {exc}") from exc
-    return tuple(info[4][0].split("%")[0] for info in infos)
+        raise UnsafeUrlError("Destination could not be resolved.") from exc
+    return tuple(dict.fromkeys(info[4][0] for info in infos))
 
 
-def validate_outbound_url(url: str) -> str:
-    """Validate scheme, reject credentials/metadata/private IPs, and return normalized URL."""
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in {"http", "https"}:
-        raise UnsafeUrlError(f"Unsupported URL scheme: {parsed.scheme!r}")
-    if not parsed.hostname:
-        raise UnsafeUrlError("URL must include a hostname.")
-    if parsed.username or parsed.password:
-        raise UnsafeUrlError("URLs containing embedded credentials are not allowed.")
+def _remaining(deadline: float) -> float:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Job Search fetch deadline exceeded.")
+    return remaining
 
-    host = parsed.hostname.lower().rstrip(".")
-    if host in _METADATA_HOSTS or host in {"localhost", "localhost.localdomain"}:
-        raise UnsafeUrlError(f"Blocked internal/metadata host: {host}")
 
-    # Direct IP literal check first, then cached DNS resolution check.
+def _validated_destination(
+    url: str, deadline: float, allowed_hosts: frozenset[str] | None = None,
+) -> tuple[httpx.URL, tuple[str, ...]]:
+    if any(ord(char) < 32 or ord(char) == 127 for char in url):
+        raise UnsafeUrlError("Invalid characters in destination URL.")
     try:
-        if _is_blocked_ip(host):
-            raise UnsafeUrlError(f"Blocked non-public IP address: {host}")
-    except ValueError:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        for resolved_ip in _resolve_host_ips(host, port):
-            if _is_blocked_ip(resolved_ip):
-                raise UnsafeUrlError(f"Host {host} resolves to blocked IP {resolved_ip}")
+        parsed = httpx.URL(url.strip())
+    except (httpx.InvalidURL, ValueError) as exc:
+        raise UnsafeUrlError("Invalid destination URL.") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.host or parsed.userinfo:
+        raise UnsafeUrlError("Destination must be an HTTP(S) URL without credentials.")
 
-    return parsed.geturl()
+    host = parsed.raw_host.decode("ascii").lower().rstrip(".")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if allowed_hosts is not None and (
+        parsed.scheme != "https" or parsed.port not in (None, 443) or host not in allowed_hosts
+    ):
+        raise UnsafeUrlError("Destination is outside the approved HTTPS hosts.")
+    if host in _METADATA_HOSTS or host in {"localhost", "localhost.localdomain"}:
+        raise UnsafeUrlError("Internal destination is blocked.")
+
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        if not _DNS_SLOTS.acquire(blocking=False):
+            raise UnsafeUrlError("Destination resolver is at capacity.")
+        try:
+            result = _DNS.submit(_resolve_host_ips, host, port)
+        except BaseException:
+            _DNS_SLOTS.release()
+            raise
+        result.add_done_callback(lambda _: _DNS_SLOTS.release())
+        try:
+            addresses = result.result(timeout=_remaining(deadline))
+        except TimeoutError as exc:
+            result.cancel()
+            raise UnsafeUrlError("Destination resolution timed out.") from exc
+    else:
+        addresses = (str(literal),)
+
+    if not addresses or any("%" in ip or _is_blocked_ip(ip) for ip in addresses):
+        raise UnsafeUrlError("Non-public destination is blocked.")
+    return parsed, addresses
+
+
+def validate_outbound_url(url: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> str:
+    """Validate a submitted URL. Fetching always validates again at connection time."""
+    return str(_validated_destination(url, monotonic() + timeout)[0])
+
+
+@asynccontextmanager
+async def _stream(
+    logical: httpx.URL, ip: str, timeout: float, client: httpx.Client | None
+):
+    # Connect to the vetted IP. Keep the original HTTP authority and TLS identity.
+    target = logical.copy_with(host=ip)
+    hostname = logical.raw_host.decode("ascii")
+    headers = {
+        "Host": logical.netloc.decode("ascii"),
+        "User-Agent": "HiristAI-Discovery/1.0 (+https://hiristai.com)",
+        "Accept-Encoding": "identity",
+    }
+    options = {
+        "headers": headers,
+        "extensions": {"sni_hostname": hostname},
+        "timeout": timeout,
+        "follow_redirects": False,
+    }
+    if client is not None:
+        # In-process mock clients used by provider and availability fixtures.
+        with client.stream("GET", target, **options) as response:
+            yield response
+        return
+    # A fresh connection per hop prevents cross-origin pool reuse and cookie sharing.
+    async with (
+        httpx.AsyncClient(trust_env=False) as http,
+        http.stream("GET", target, **options) as response,
+    ):
+        yield response
+
+
+async def _read_body(response: httpx.Response, max_bytes: int, deadline: float) -> bytes:
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        raise ValueError("Unexpected response content encoding.")
+    length = response.headers.get("content-length")
+    if length is not None and (not length.isdecimal() or int(length) > max_bytes):
+        raise ValueError("Invalid or oversized response length.")
+    if response.is_stream_consumed:
+        if len(response.content) > max_bytes:
+            raise ValueError("Response exceeded size limit.")
+        return response.content
+    body = bytearray()
+    if isinstance(response.stream, httpx.AsyncByteStream):
+        async for chunk in response.aiter_raw(chunk_size=65536):
+            _remaining(deadline)
+            if len(body) + len(chunk) > max_bytes:
+                raise ValueError("Response exceeded size limit.")
+            body.extend(chunk)
+    else:
+        for chunk in response.iter_raw(chunk_size=65536):
+            _remaining(deadline)
+            if len(body) + len(chunk) > max_bytes:
+                raise ValueError("Response exceeded size limit.")
+            body.extend(chunk)
+    return bytes(body)
+
+
+async def _fetch(
+    url: str, deadline: float, max_bytes: int, client: httpx.Client | None,
+    allowed_hosts: frozenset[str] | None,
+    before_request=None,
+):
+    async with asyncio.timeout(_remaining(deadline)):
+        for _ in range(MAX_REDIRECTS + 1):
+            logical, addresses = _validated_destination(url, deadline, allowed_hosts)
+            for index, address in enumerate(addresses):
+                try:
+                    if before_request is not None:
+                        await before_request()
+                    async with _stream(logical, address, _remaining(deadline), client) as response:
+                        if response.is_redirect and "location" in response.headers:
+                            try:
+                                url = str(logical.join(response.headers["location"]))
+                            except (httpx.InvalidURL, ValueError) as exc:
+                                raise UnsafeUrlError("Invalid redirect destination.") from exc
+                            break
+                        content = await _read_body(response, max_bytes, deadline)
+                        _remaining(deadline)
+                        return httpx.Response(
+                            response.status_code,
+                            headers=response.headers,
+                            content=content,
+                            request=httpx.Request("GET", logical),
+                        )
+                except httpx.ConnectError:
+                    if index == len(addresses) - 1:
+                        raise
+                except httpx.InvalidURL as exc:
+                    raise UnsafeUrlError("Invalid redirect or destination URL.") from exc
+        raise UnsafeUrlError("Too many HTTP redirects.")
 
 
 def safe_http_get(
@@ -86,29 +208,18 @@ def safe_http_get(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     max_bytes: int = MAX_RESPONSE_BYTES,
     client: httpx.Client | None = None,
+    allowed_hosts: frozenset[str] | None = None,
+    before_request=None,
 ) -> httpx.Response:
-    """Perform an SSRF-checked GET with manual redirect validation and response size cap."""
-    current_url = validate_outbound_url(url)
-    owns_client = client is None
-    http = client or httpx.Client(timeout=timeout, follow_redirects=False)
+    """Fetch with a pinned destination, shared deadline and bounded streaming."""
+    if not 0 < timeout <= DEFAULT_TIMEOUT_SECONDS or not 0 < max_bytes <= MAX_RESPONSE_BYTES:
+        raise ValueError("Invalid Job Search fetch limits.")
+    if not _FETCH_SLOTS.acquire(blocking=False):
+        raise UnsafeUrlError("Job Search fetch concurrency limit reached.")
     try:
-        for _ in range(MAX_REDIRECTS + 1):
-            response = http.get(
-                current_url,
-                headers={"User-Agent": "HiristAI-Discovery/1.0 (+https://hiristai.com)"},
-            )
-            if response.is_redirect and "location" in response.headers:
-                current_url = validate_outbound_url(
-                    urljoin(current_url, response.headers["location"])
-                )
-                continue
-            if len(response.content) > max_bytes:
-                raise ValueError(f"Response exceeded {max_bytes} bytes limit.")
-            return response
-        raise UnsafeUrlError("Too many HTTP redirects.")
+        return asyncio.run(_fetch(url, monotonic() + timeout, max_bytes, client, allowed_hosts, before_request))
     finally:
-        if owns_client:
-            http.close()
+        _FETCH_SLOTS.release()
 
 
 def sanitize_external_html(raw_html: str) -> str:

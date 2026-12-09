@@ -13,19 +13,22 @@ from hiristai_database.job_models import Job, JobSource, JobSourceMapping
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from src.modules.job_search.providers.contracts import ProviderFetchResult, RawJobPosting
-from src.modules.job_search.discovery.enrichment import enrich_job_record
-from src.modules.job_search.verification.ghost_signals import compute_ghost_risk_signals
 from src.modules.job_search import run_source_discovery, verify_job_availability
-from src.modules.job_search.discovery.normalization import canonicalize_url
-from src.modules.job_search.providers.greenhouse import GreenhouseProvider
 from src.modules.job_search.api import router as jobs_router
+from src.modules.job_search.discovery.enrichment import enrich_job_record
+from src.modules.job_search.discovery.normalization import canonicalize_url
+from src.modules.job_search.providers.contracts import (
+    ProviderFetchResult,
+    RawJobPosting,
+)
+from src.modules.job_search.providers.greenhouse import GreenhouseProvider
 from src.modules.job_search.security import (
     UnsafeUrlError,
     safe_http_get,
     sanitize_external_html,
     validate_outbound_url,
 )
+from src.modules.job_search.verification.ghost_signals import compute_ghost_risk_signals
 from src.modules.user.auth import claims
 
 
@@ -44,7 +47,13 @@ def db_sessions():
         engine.dispose()
 
 
-def test_ssrf_url_validation_and_redirect_blocking() -> None:
+@pytest.fixture
+def fixture_dns(monkeypatch):
+    from src.modules.job_search import security
+
+    monkeypatch.setattr(security, "_resolve_host_ips", lambda _host, _port: ("93.184.216.34",))
+
+def test_ssrf_url_validation_and_redirect_blocking(fixture_dns) -> None:
     for bad in (
         "http://127.0.0.1/admin",
         "http://169.254.169.254/latest/meta-data/",
@@ -81,7 +90,7 @@ def test_html_sanitization_strips_xss_and_scripts() -> None:
     assert "Python & PostgreSQL." in clean
 
 
-def test_cross_source_deduplication_and_enrichment_cache(db_sessions) -> None:
+def test_cross_source_deduplication_and_enrichment_cache(db_sessions, fixture_dns) -> None:
     assert (
         canonicalize_url("https://boards.greenhouse.io/acme/jobs/123/?utm_source=x&gh_src=y")
         == "https://boards.greenhouse.io/acme/jobs/123"
@@ -144,7 +153,68 @@ def test_cross_source_deduplication_and_enrichment_cache(db_sessions) -> None:
         assert len(mappings) == 2
 
 
-def test_circuit_breaker_and_verification_safety(db_sessions) -> None:
+def test_new_ingested_job_is_unverified_and_rediscovery_preserves_probe(db_sessions, monkeypatch) -> None:
+    from src.modules.job_search.discovery import ingestion
+    from src.modules.job_search.verification import availability
+
+    class StaticProvider:
+        provider_type = "greenhouse"
+
+        def __init__(self, jobs: list[RawJobPosting]) -> None:
+            self._jobs = jobs
+
+        def fetch_jobs(self, board_token_or_url: str, *, config=None) -> ProviderFetchResult:
+            return ProviderFetchResult(provider_type="greenhouse", jobs=self._jobs)
+
+    posting = RawJobPosting(
+        external_id="gh-verified-later",
+        title="Backend Engineer",
+        company_name="Acme Corp",
+        source_url="https://boards.greenhouse.io/acme/jobs/verified-later",
+        location_raw="Bengaluru, India",
+        description_html_or_text="Build and operate backend services.",
+    )
+    monkeypatch.setattr(ingestion, "validate_outbound_url", lambda url: None)
+    monkeypatch.setattr(
+        availability,
+        "safe_http_get",
+        lambda url, client=None: httpx.Response(200),
+    )
+
+    with db_sessions.begin() as db:
+        source = JobSource(
+            name="Acme Greenhouse",
+            provider_type="greenhouse",
+            board_token_or_url="acme",
+            region="india",
+        )
+        db.add(source)
+        db.flush()
+
+        first_run = run_source_discovery(db, source, provider=StaticProvider([posting]))
+        assert first_run.jobs_created == 1
+        job = db.scalar(select(Job).where(Job.canonical_url == posting.source_url))
+        assert job is not None
+        job_id = job.id
+        assert job.status == "active"
+        assert job.verification_status == "unverified"
+        assert job.last_verified_at is None
+
+        probe = verify_job_availability(db, job)
+        assert probe.outcome == "active"
+        assert job.verification_status == "verified"
+        assert job.last_verified_at is not None
+        verified_at = job.last_verified_at
+
+        replay = run_source_discovery(db, source, provider=StaticProvider([posting]))
+        assert replay.jobs_created == 0
+        assert replay.jobs_updated == 1
+        assert job.id == job_id
+        assert job.verification_status == "verified"
+        assert job.last_verified_at == verified_at
+
+
+def test_circuit_breaker_and_verification_safety(db_sessions, fixture_dns) -> None:
     class BrokenProvider:
         provider_type = "greenhouse"
 
@@ -231,6 +301,7 @@ def test_search_api_and_authorization_boundaries(db_sessions) -> None:
                 skills=["TypeScript", "PostgreSQL"],
                 qualifications=[],
                 ghost_risk_signals=[],
+                    verification_status="verified",
             )
         )
 
@@ -264,7 +335,7 @@ def test_search_api_and_authorization_boundaries(db_sessions) -> None:
     app.dependency_overrides[claims] = lambda: {
         "sub": "user_admin",
         "sid": "sess_admin",
-        "scope": ["user:request", "admin:jobs"],
+        "scope": ["admin:jobs"],
         "role": "admin",
     }
     admin_client = TestClient(app)
@@ -284,6 +355,81 @@ def test_search_api_and_authorization_boundaries(db_sessions) -> None:
         json={"name": "Anthropic", "provider_type": "greenhouse", "board_token_or_url": "anthropic"},
     )
     assert ok.status_code == 201
+
+
+def test_signed_operator_boundary_for_all_admin_routes(db_sessions, caplog, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from src.modules.job_search.api import admin_routes
+
+    app = FastAPI()
+    app.include_router(jobs_router)
+    app.state.sessions = db_sessions
+    key = Ed25519PrivateKey.generate()
+    app.state.issuer = "test-gateway"
+    app.state.audience = "test-core"
+    app.state.jwks = SimpleNamespace(
+        get_signing_key_from_jwt=lambda _: SimpleNamespace(key=key.public_key())
+    )
+
+    def headers(subject, scope, **extra):
+        now = datetime.now(UTC)
+        token = jwt.encode({
+            "sub": subject, "scope": scope, "iss": "test-gateway", "aud": "test-core",
+            "iat": now, "exp": now.timestamp() + 60, "jti": "fixture-token", **extra,
+        }, key, algorithm="EdDSA")
+        return {"Authorization": f"Bearer {token}", "x-request-id": "operator-fixture"}
+
+    missing = "00000000-0000-0000-0000-000000000001"
+    routes = (
+        ("GET", "/sources", None),
+        ("POST", "/sources", {"name": "Test", "provider_type": "greenhouse", "board_token_or_url": "test"}),
+        ("POST", f"/sources/{missing}/discover", None),
+        ("POST", f"/jobs/{missing}/verify", None),
+    )
+    client = TestClient(app)
+    for invalid in (
+        headers("user_123", ["user:request"], sid="sess_1", role="admin"),
+        headers("service:hiristai-api-gateway", ["admin:jobs"]),
+        headers("user_123", "admin:jobs", sid="sess_1"),
+        headers("user_123", ["admin:jobs"]),
+    ):
+        for method, route, body in routes:
+            assert client.request(method, route, json=body, headers=invalid).status_code == 403
+
+    caplog.set_level("INFO", logger="uvicorn.error.job_search.audit")
+    operator = headers("user_admin", ["admin:jobs"], sid="sess_admin")
+    assert client.get("/sources", headers=operator).status_code == 200
+    source = client.post("/sources", json=routes[1][2], headers=operator)
+    assert source.status_code == 201
+    source_id = source.json()["id"]
+    monkeypatch.setattr(admin_routes, "run_source_discovery", lambda _db, src: SimpleNamespace(
+        id=src.id, source_id=src.id, status="completed", started_at=datetime.now(UTC),
+        finished_at=None, jobs_fetched=0, jobs_created=0, jobs_updated=0, jobs_deduped=0,
+        duration_ms=0, error_message=None,
+    ))
+    assert client.post(f"/sources/{source_id}/discover", headers=operator).status_code == 200
+    with db_sessions.begin() as db:
+        job = Job(
+            company_name="Test", title="Engineer", normalized_title="engineer",
+            canonical_url="https://example.com/jobs/1", description_text="Software Engineer",
+            content_hash="content", fingerprint="fingerprint",
+        )
+        db.add(job)
+        db.flush()
+        job_id = job.id
+    monkeypatch.setattr(admin_routes, "verify_job_availability", lambda *_: SimpleNamespace(
+        outcome="verified", http_status=200,
+    ))
+    assert client.post(f"/jobs/{job_id}/verify", headers=operator).status_code == 200
+    assert '"actor": "user_admin"' in caplog.text
+    assert '"request_id": "operator-fixture"' in caplog.text
+    assert f'"target": "{source_id}"' in caplog.text
+    assert f'"target": "{job_id}"' in caplog.text
+    assert '"outcome": "completed"' in caplog.text
+    assert '"outcome": "verified"' in caplog.text
 
 
 def test_live_permitted_greenhouse_source() -> None:
@@ -314,7 +460,8 @@ def test_candidate_catalog_titles_and_ranked_pages(db_sessions):
             job = Job(title=title, normalized_title=title.lower(), company_name="Acme",
                       canonical_url=f"https://example.com/jobs/{index}", fingerprint=str(index),
                       content_hash=str(index), description_text="Work alongside backend engineers.",
-                      skills=["Python"], status="closed" if index == 4 else "active")
+                      skills=["Python"], status="closed" if index == 4 else "active",
+                      verification_status="verified" if index < 3 else "unverified")
             jobs.append(job)
             db.add(job)
         db.flush()
@@ -335,3 +482,22 @@ def test_candidate_catalog_titles_and_ranked_pages(db_sessions):
     assert client.get("/jobs/titles", params={"q":"back"}).json() == [
         "Backend Developer", "Backend Engineer", "Senior Backend Engineer"]
     assert client.get("/jobs", params={"page":501}).json()["items"] == []
+
+
+def test_candidate_catalog_excludes_active_unverified_jobs(db_sessions):
+    with db_sessions.begin() as db:
+        db.add(Job(
+            title="Unverified Engineer", normalized_title="unverified engineer", company_name="Acme",
+            canonical_url="https://example.com/jobs/unverified", fingerprint="unverified",
+            content_hash="unverified", description_text="Pending availability check.",
+            skills=["Python"], status="active", verification_status="unverified",
+        ))
+
+    app = FastAPI()
+    app.include_router(jobs_router)
+    app.state.sessions = db_sessions
+    app.dependency_overrides[claims] = lambda: {"sub":"user_catalog", "sid":"session", "scope":["user:request"]}
+    client = TestClient(app)
+    response = client.get("/jobs", params={"q": "Unverified Engineer"})
+    assert response.status_code == 200
+    assert response.json()["items"] == []

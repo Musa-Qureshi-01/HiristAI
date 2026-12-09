@@ -8,8 +8,29 @@ import httpx
 from hiristai_database.job_models import Job, JobVerificationLog
 from sqlalchemy.orm import Session
 
+from ..discovery.company_presence import availability_presence
 from ..security import UnsafeUrlError, safe_http_get
 from .ghost_signals import compute_ghost_risk_signals
+
+
+def apply_http_availability(db: Session, job: Job, http_status: int, now: datetime) -> tuple[str, str]:
+    managed, active_mappings = availability_presence(db, job)
+    if http_status in {404, 410}:
+        if active_mappings > 1 or (managed and active_mappings):
+            return "unreachable", f"URL returned HTTP {http_status}. Active source presence is retained."
+        if not managed:
+            job.status = "expired"
+        job.verification_status = "expired"
+        return "expired", f"Source returned HTTP {http_status}."
+    if 200 <= http_status < 400:
+        if not managed or active_mappings:
+            job.status = "active"
+        job.verification_status = "verified"
+        job.last_verified_at = now
+        detail = "URL available. A company sighting is required to reopen the listing." if managed and not active_mappings else ""
+        return "active", detail
+    job.verification_status = "failed"
+    return "unreachable", f"Transient HTTP {http_status}; keeping existing job status."
 
 
 def verify_job_availability(
@@ -27,20 +48,7 @@ def verify_job_availability(
     try:
         response = safe_http_get(job.canonical_url, client=client)
         http_status = response.status_code
-        if http_status in {404, 410}:
-            outcome = "expired"
-            job.status = "expired"
-            job.verification_status = "expired"
-            detail = f"Source returned HTTP {http_status}."
-        elif 200 <= http_status < 400:
-            outcome = "active"
-            job.status = "active"
-            job.verification_status = "verified"
-            job.last_verified_at = now
-        else:
-            outcome = "unreachable"
-            job.verification_status = "failed"
-            detail = f"Transient HTTP {http_status}; keeping existing job status."
+        outcome, detail = apply_http_availability(db, job, http_status, now)
     except (httpx.HTTPError, UnsafeUrlError, RuntimeError, ValueError, TimeoutError, OSError) as exc:
         outcome = "unreachable"
         job.verification_status = "failed"

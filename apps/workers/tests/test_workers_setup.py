@@ -72,6 +72,19 @@ def test_beat_schedule_and_reliability_defaults() -> None:
     assert "maintenance-stalled-tasks" in celery_app.conf.beat_schedule
 
 
+def test_company_dispatch_defaults_off_and_preserves_existing_schedules() -> None:
+    disabled = create_celery_app(WorkerConfig(JOB_SEARCH_COMPANY_DISPATCH_ENABLED=False))
+    enabled = create_celery_app(WorkerConfig(JOB_SEARCH_COMPANY_DISPATCH_ENABLED=True))
+    name = "company-source-dispatch"
+    assert name not in disabled.conf.beat_schedule
+    assert enabled.conf.beat_schedule[name]["schedule"] == 60
+    assert {key: value for key, value in enabled.conf.beat_schedule.items() if key != name} == disabled.conf.beat_schedule
+    assert enabled.conf.beat_schedule["discovery-incremental"]["schedule"] == 20 * 60
+    assert enabled.conf.beat_schedule["verification-active-listings"]["schedule"] == 6 * 3600
+    for task in ("dispatch_due_company_sources", "run_company_source", "revoke_company_claims"):
+        assert enabled.conf.task_routes[f"hirest_workers.tasks.jobs.{task}"]["queue"] == "discovery"
+
+
 def test_redis_accepts_loopback_or_authenticated_tls() -> None:
     local = "redis://127.0.0.1:6379/0"
     remote = "rediss://:test-password@redis.internal:6379/1?ssl_cert_reqs=required"

@@ -15,12 +15,18 @@ from hiristai_database.job_models import (
     JobSourceMapping,
     OutboxEvent,
 )
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..providers.contracts import JobProvider, RawJobPosting
-from .enrichment import enrich_job_record
+from ..providers.contracts import JobProvider, ProviderFetchResult, RawJobPosting
+from ..providers.registry import get_provider
+from ..security import (
+    UnsafeUrlError,
+    sanitize_external_html,
+    validate_outbound_url,
+)
 from ..verification.ghost_signals import compute_ghost_risk_signals
+from .enrichment import enrich_job_record
 from .normalization import (
     canonicalize_url,
     compute_content_hash,
@@ -30,12 +36,6 @@ from .normalization import (
     infer_remote_type,
     infer_seniority,
     normalize_text_key,
-)
-from ..providers.registry import get_provider
-from ..security import (
-    UnsafeUrlError,
-    sanitize_external_html,
-    validate_outbound_url,
 )
 
 CIRCUIT_FAILURE_THRESHOLD = 3
@@ -76,12 +76,15 @@ def _upsert_job_from_raw(
     jobs_by_url: dict[str, Job] | None = None,
     jobs_by_fp: dict[str, Job] | None = None,
     companies_cache: dict[str, Company] | None = None,
+    verified_urls: bool = False,
+    verified_company: Company | None = None,
 ) -> tuple[str, Job]:
     """Normalize, deduplicate, and upsert a single posting. Returns ('created'|'updated'|'deduped', Job)."""
     clean_desc = sanitize_external_html(raw.description_html_or_text)
     content_hash = compute_content_hash(clean_desc)
     canonical = canonicalize_url(raw.source_url)
-    validate_outbound_url(canonical)
+    if not verified_urls:
+        validate_outbound_url(canonical)
     apply_url = canonicalize_url(raw.apply_url) if raw.apply_url else canonical
 
     country, region = infer_region_and_country(raw.location_raw, fallback_region=source.region)
@@ -89,7 +92,7 @@ def _upsert_job_from_raw(
     emp_type = infer_employment_type(raw.employment_type_hint, raw.title)
     seniority = infer_seniority(raw.title)
     fingerprint = compute_fingerprint(raw.company_name, raw.title, country or region)
-    company = _get_or_create_company(db, raw.company_name, region, cache=companies_cache)
+    company = verified_company or _get_or_create_company(db, raw.company_name, region, cache=companies_cache)
 
     mapping = (
         mappings_cache.get(raw.external_id)
@@ -105,8 +108,29 @@ def _upsert_job_from_raw(
         job = jobs_by_id.get(mapping.job_id) if jobs_by_id is not None else db.get(Job, mapping.job_id)
         assert job is not None
         mapping.last_seen_at = now
-        mapping.raw_hash = content_hash
         job.last_seen_at = now
+        if verified_company is not None:
+            mapping.source_url = canonical
+            if clean_desc:
+                mapping.raw_hash = content_hash
+                job.content_hash = content_hash
+                job.description_text = clean_desc
+            job.title = raw.title[:512]
+            job.normalized_title = normalize_text_key(raw.title)[:512]
+            if raw.location_raw:
+                job.location_raw = raw.location_raw[:255]
+                job.country = country or job.country
+                if country:
+                    job.region = region
+            for key, value in (("remote_type", remote_type), ("employment_type", emp_type), ("seniority", seniority)):
+                if value != "unknown":
+                    setattr(job, key, value)
+            for key in ("salary_min", "salary_max", "salary_currency", "posted_at"):
+                if (value := getattr(raw, key)) is not None:
+                    setattr(job, key, value)
+            enrich_job_record(job)
+            return "updated", job
+        mapping.raw_hash = content_hash
         if job.content_hash != content_hash or job.title != raw.title:
             job.title = raw.title[:512]
             job.normalized_title = normalize_text_key(raw.title)[:512]
@@ -164,7 +188,7 @@ def _upsert_job_from_raw(
     score, signals = compute_ghost_risk_signals(
         posted_at=raw.posted_at,
         first_seen_at=now,
-        last_verified_at=now,
+        last_verified_at=None,
         description_text=clean_desc,
         repost_count=1,
         now=now,
@@ -193,8 +217,8 @@ def _upsert_job_from_raw(
         first_seen_at=now,
         last_seen_at=now,
         status="active",
-        verification_status="verified",
-        last_verified_at=now,
+        verification_status="unverified",
+        last_verified_at=None,
         ghost_risk_score=score,
         ghost_risk_signals=signals,
     )
@@ -234,6 +258,58 @@ def _upsert_job_from_raw(
     return "created", job
 
 
+def persist_discovery_postings(
+    db: Session,
+    source: JobSource,
+    run: DiscoveryRun,
+    fetched: ProviderFetchResult,
+    *,
+    now: datetime,
+    use_llm: bool = False,
+    verified_urls: bool = False,
+) -> None:
+    """Persist one fetched result without refetching the provider."""
+    run.jobs_fetched = len(fetched.jobs)
+
+    mappings_cache = {
+        m.external_id: m
+        for m in db.scalars(
+            select(JobSourceMapping).where(JobSourceMapping.source_id == source.id)
+        ).all()
+    }
+    companies_cache = {c.normalized_name: c for c in db.scalars(select(Company)).all()}
+    active_jobs = db.scalars(select(Job)).all()
+    jobs_by_id = {j.id: j for j in active_jobs}
+    jobs_by_url = {j.canonical_url: j for j in active_jobs}
+    jobs_by_fp = {j.fingerprint: j for j in active_jobs if j.status == "active"}
+
+    for raw in fetched.jobs:
+        if not raw.title or not raw.source_url:
+            continue
+        try:
+            outcome, _ = _upsert_job_from_raw(
+                db,
+                source,
+                raw,
+                now=now,
+                use_llm=use_llm,
+                mappings_cache=mappings_cache,
+                jobs_by_id=jobs_by_id,
+                jobs_by_url=jobs_by_url,
+                jobs_by_fp=jobs_by_fp,
+                companies_cache=companies_cache,
+                verified_urls=verified_urls,
+            )
+            if outcome == "created":
+                run.jobs_created += 1
+            elif outcome == "updated":
+                run.jobs_updated += 1
+            else:
+                run.jobs_deduped += 1
+        except (UnsafeUrlError, ValueError):
+            continue
+
+
 def run_source_discovery(
     db: Session,
     source: JobSource,
@@ -243,6 +319,14 @@ def run_source_discovery(
 ) -> DiscoveryRun:
     """Execute one idempotent discovery run with circuit-breaker protection."""
     now = datetime.now(UTC)
+    if source.source_kind == "company_career":
+        run = DiscoveryRun(
+            source_id=source.id, status="failed", started_at=now, finished_at=now,
+            duration_ms=0.0, error_message="Company career collection is disabled.",
+        )
+        db.add(run)
+        db.flush()
+        return run
     if source.circuit_open_until is not None:
         open_until = (
             source.circuit_open_until
@@ -270,45 +354,7 @@ def run_source_discovery(
     try:
         adapter = provider or get_provider(source.provider_type)
         fetched = adapter.fetch_jobs(source.board_token_or_url, config=source.config)
-        run.jobs_fetched = len(fetched.jobs)
-
-        mappings_cache = {
-            m.external_id: m
-            for m in db.scalars(
-                select(JobSourceMapping).where(JobSourceMapping.source_id == source.id)
-            ).all()
-        }
-        companies_cache = {c.normalized_name: c for c in db.scalars(select(Company)).all()}
-        active_jobs = db.scalars(select(Job)).all()
-        jobs_by_id = {j.id: j for j in active_jobs}
-        jobs_by_url = {j.canonical_url: j for j in active_jobs}
-        jobs_by_fp = {j.fingerprint: j for j in active_jobs if j.status == "active"}
-
-        for raw in fetched.jobs:
-            if not raw.title or not raw.source_url:
-                continue
-            try:
-                outcome, _ = _upsert_job_from_raw(
-                    db,
-                    source,
-                    raw,
-                    now=now,
-                    use_llm=use_llm,
-                    mappings_cache=mappings_cache,
-                    jobs_by_id=jobs_by_id,
-                    jobs_by_url=jobs_by_url,
-                    jobs_by_fp=jobs_by_fp,
-                    companies_cache=companies_cache,
-                )
-                if outcome == "created":
-                    run.jobs_created += 1
-                elif outcome == "updated":
-                    run.jobs_updated += 1
-                else:
-                    run.jobs_deduped += 1
-            except (UnsafeUrlError, ValueError):
-                continue
-
+        persist_discovery_postings(db, source, run, fetched, now=now, use_llm=use_llm)
         run.status = "completed"
         run.finished_at = datetime.now(UTC)
         run.duration_ms = round((time.perf_counter() - started) * 1000.0, 2)

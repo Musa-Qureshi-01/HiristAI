@@ -16,7 +16,7 @@ from hiristai_database.job_models import (
     JobVerificationLog,
     OutboxEvent,
 )
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .contracts import JobProvider, RawJobPosting
@@ -166,7 +166,7 @@ def _upsert_job_from_raw(
     score, signals = compute_ghost_risk_signals(
         posted_at=raw.posted_at,
         first_seen_at=now,
-        last_verified_at=now,
+        last_verified_at=None,
         description_text=clean_desc,
         repost_count=1,
         now=now,
@@ -195,8 +195,8 @@ def _upsert_job_from_raw(
         first_seen_at=now,
         last_seen_at=now,
         status="active",
-        verification_status="verified",
-        last_verified_at=now,
+        verification_status="unverified",
+        last_verified_at=None,
         ghost_risk_score=score,
         ghost_risk_signals=signals,
     )
@@ -245,6 +245,14 @@ def run_source_discovery(
 ) -> DiscoveryRun:
     """Execute one idempotent discovery run with circuit-breaker protection."""
     now = datetime.now(UTC)
+    if source.source_kind == "company_career":
+        run = DiscoveryRun(
+            source_id=source.id, status="failed", started_at=now, finished_at=now,
+            duration_ms=0.0, error_message="Company career collection is disabled.",
+        )
+        db.add(run)
+        db.flush()
+        return run
     if source.circuit_open_until is not None:
         open_until = (
             source.circuit_open_until
@@ -344,6 +352,8 @@ def verify_job_availability(
     client: httpx.Client | None = None,
 ) -> JobVerificationLog:
     """Verify job URL availability; never close a job on transient network/5xx errors."""
+    from src.modules.job_search.verification.availability import apply_http_availability
+
     now = datetime.now(UTC)
     http_status: int | None = None
     outcome = "unreachable"
@@ -352,20 +362,7 @@ def verify_job_availability(
     try:
         response = safe_http_get(job.canonical_url, client=client)
         http_status = response.status_code
-        if http_status in {404, 410}:
-            outcome = "expired"
-            job.status = "expired"
-            job.verification_status = "expired"
-            detail = f"Source returned HTTP {http_status}."
-        elif 200 <= http_status < 400:
-            outcome = "active"
-            job.status = "active"
-            job.verification_status = "verified"
-            job.last_verified_at = now
-        else:
-            outcome = "unreachable"
-            job.verification_status = "failed"
-            detail = f"Transient HTTP {http_status}; keeping existing job status."
+        outcome, detail = apply_http_availability(db, job, http_status, now)
     except (httpx.HTTPError, UnsafeUrlError, RuntimeError, ValueError, TimeoutError, OSError) as exc:
         outcome = "unreachable"
         job.verification_status = "failed"

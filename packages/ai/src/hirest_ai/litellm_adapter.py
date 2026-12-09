@@ -70,8 +70,9 @@ def supports_tool_calling(model: str) -> bool:
 class LiteLLMAdapter(LLMClient):
     """Concrete LLMClient backed by the open-source LiteLLM Python SDK."""
 
-    def __init__(self, *, num_retries: int = 1) -> None:
+    def __init__(self, *, num_retries: int = 1, log_error_details: bool = True) -> None:
         self._num_retries = num_retries
+        self._log_error_details = log_error_details
 
     def complete(self, request: AIRequest) -> RawCompletion:
         """Run a synchronous LiteLLM completion with deterministic fallback routing."""
@@ -112,7 +113,7 @@ class LiteLLMAdapter(LLMClient):
                 response = await litellm.acompletion(**kwargs)
                 return self._parse_response(response, model_name, started)
             except litellm.RateLimitError as exc:
-                safe_msg = redact_sensitive_text(str(exc))
+                safe_msg = redact_sensitive_text(str(exc)) if self._log_error_details else type(exc).__name__
                 logger.warning("LiteLLM async rate limited on %s: %s", model_name, safe_msg)
                 last_exc = RateLimitError(
                     f"LiteLLM async rate limited: {safe_msg}",
@@ -121,7 +122,7 @@ class LiteLLMAdapter(LLMClient):
                 if idx == len(models) - 1:
                     raise last_exc from exc
             except Exception as exc:
-                safe_msg = redact_sensitive_text(str(exc))
+                safe_msg = redact_sensitive_text(str(exc)) if self._log_error_details else type(exc).__name__
                 logger.warning("LiteLLM acompletion failed for %s: %s", model_name, safe_msg)
                 last_exc = ProviderError(f"LiteLLM acompletion failed: {safe_msg}")
                 if idx == len(models) - 1:

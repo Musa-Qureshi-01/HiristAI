@@ -35,7 +35,7 @@ export function createGatewayApp(
     dependencies.internalJwtSigner ?? new InternalJwtSigner(config.internalJwt);
   const authenticationMiddleware =
     dependencies.authenticationMiddleware ??
-    createRequireClerkSessionMiddleware(internalJwtSigner);
+    createRequireClerkSessionMiddleware(internalJwtSigner, config);
   const clerkSessionMiddleware =
     dependencies.clerkSessionMiddleware ?? createClerkSessionMiddleware(config);
 

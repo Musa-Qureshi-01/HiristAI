@@ -39,7 +39,7 @@ def search_jobs(
                 Recommendation.stale.is_(False),
             ),
         )
-        .where(Job.status == status)
+        .where(Job.status == status, Job.verification_status == "verified")
     )
     # Saved titles determine membership; a candidate score only changes the order.
     if roles:
@@ -95,7 +95,11 @@ def search_jobs(
 
 
 def get_job_detail(db: Session, job_id: UUID) -> tuple[Job, list[JobSourceMapping]] | None:
-    job = db.get(Job, job_id)
+    job = db.scalar(select(Job).where(
+        Job.id == job_id,
+        Job.status == "active",
+        Job.verification_status == "verified",
+    ))
     if job is None:
         return None
     mappings = db.scalars(select(JobSourceMapping).where(JobSourceMapping.job_id == job_id)).all()

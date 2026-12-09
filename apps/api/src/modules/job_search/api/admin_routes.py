@@ -2,29 +2,79 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import re
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from hiristai_database.job_models import Job, JobSource
 from sqlalchemy import asc, select
+
 from src.modules.user.auth import claims
 
 from .. import run_source_discovery, verify_job_availability
+from ..discovery.company_execution import run_manual_discovery
+from ..security import UnsafeUrlError, validate_outbound_url
 from .schemas import (
     DiscoveryRunView,
     JobSourceCreate,
     JobSourceView,
 )
-from ..security import UnsafeUrlError, validate_outbound_url
 
-router = APIRouter()
+logger = logging.getLogger("uvicorn.error.job_search.audit")
 
 
-def require_admin(token: Annotated[dict, Depends(claims)]) -> dict:
+class OperatorAuditRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def audited(request: Request):
+            status = 500
+            try:
+                response = await handler(request)
+                status = response.status_code
+                return response
+            except HTTPException as exc:
+                status = exc.status_code
+                raise
+            except RequestValidationError:
+                status = 422
+                raise
+            finally:
+                actor = getattr(request.state, "job_search_operator", None)
+                if actor is not None:
+                    logger.info("%s", json.dumps({
+                        "event": "job_search.operator_action",
+                        "actor": actor,
+                        "action": self.name,
+                        "target": getattr(request.state, "job_search_target", "sources"),
+                        "request_id": request.headers.get("x-request-id", "")[:128] or str(uuid4()),
+                        "http_status": status,
+                        "outcome": getattr(request.state, "job_search_outcome", None),
+                    }))
+
+        return audited
+
+
+router = APIRouter(route_class=OperatorAuditRoute)
+
+
+def require_admin(request: Request, token: Annotated[dict, Depends(claims)]) -> dict:
     """Restrict source configuration and operational endpoints to authorized admins."""
-    scopes = token.get("scope") or []
-    if token.get("role") in {"admin", "operator"} or "admin:jobs" in scopes:
+    subject = token.get("sub")
+    session = token.get("sid")
+    if (
+        token.get("scope") == ["admin:jobs"]
+        and isinstance(subject, str)
+        and re.fullmatch(r"user_[A-Za-z0-9]+", subject)
+        and isinstance(session, str)
+        and session.strip()
+    ):
+        request.state.job_search_operator = subject
         return token
     raise HTTPException(403, "Administrator authorization is required.")
 
@@ -60,7 +110,7 @@ def list_sources(request: Request, admin: Admin):
 def create_source(request: Request, payload: JobSourceCreate, admin: Admin):
     """Register a permitted job source (admin-only, SSRF-validated if URL)."""
     del admin
-    if payload.board_token_or_url.startswith(("http://", "https://")):
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", payload.board_token_or_url.strip()):
         try:
             validate_outbound_url(payload.board_token_or_url)
         except UnsafeUrlError as exc:
@@ -81,6 +131,7 @@ def create_source(request: Request, payload: JobSourceCreate, admin: Admin):
         )
         db.add(source)
         db.flush()
+        request.state.job_search_target = str(source.id)
         return JobSourceView(
             id=source.id,
             name=source.name,
@@ -100,35 +151,25 @@ def create_source(request: Request, payload: JobSourceCreate, admin: Admin):
 def trigger_source_discovery(request: Request, source_id: UUID, admin: Admin):
     """Run synchronous discovery for a source (admin-only)."""
     del admin
-    with request.app.state.sessions.begin() as db:
-        source = db.get(JobSource, source_id)
-        if source is None:
-            raise HTTPException(404, "Job source not found.")
-        run = run_source_discovery(db, source)
-        return DiscoveryRunView(
-            id=run.id,
-            source_id=run.source_id,
-            status=run.status,
-            started_at=run.started_at,
-            finished_at=run.finished_at,
-            jobs_fetched=run.jobs_fetched,
-            jobs_created=run.jobs_created,
-            jobs_updated=run.jobs_updated,
-            jobs_deduped=run.jobs_deduped,
-            duration_ms=run.duration_ms,
-            error_message=run.error_message,
-        )
+    request.state.job_search_target = str(source_id)
+    run = run_manual_discovery(request.app.state.sessions, source_id, run_source_discovery)
+    if run is None:
+        raise HTTPException(404, "Job source not found.")
+    request.state.job_search_outcome = run.status
+    return DiscoveryRunView.model_validate(run, from_attributes=True)
 
 
 @router.post("/jobs/{job_id}/verify")
 def verify_job_endpoint(request: Request, job_id: UUID, admin: Admin):
     """Trigger availability verification for a specific job (admin-only)."""
     del admin
+    request.state.job_search_target = str(job_id)
     with request.app.state.sessions.begin() as db:
         job = db.get(Job, job_id)
         if job is None:
             raise HTTPException(404, "Job not found.")
         log = verify_job_availability(db, job)
+        request.state.job_search_outcome = log.outcome
         return {
             "job_id": str(job.id),
             "status": job.status,

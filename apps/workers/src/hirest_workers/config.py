@@ -46,6 +46,8 @@ class WorkerConfig(BaseSettings):
     task_soft_time_limit: int = Field(default=120, ge=10, alias="CELERY_TASK_SOFT_TIME_LIMIT")
     task_time_limit: int = Field(default=180, ge=20, alias="CELERY_TASK_TIME_LIMIT")
     worker_concurrency: int = Field(default=4, ge=1, alias="CELERY_WORKER_CONCURRENCY")
+    company_dispatch_enabled: bool = Field(default=False, alias="JOB_SEARCH_COMPANY_DISPATCH_ENABLED")
+    company_collection_enabled: bool = Field(default=False, alias="JOB_SEARCH_COMPANY_COLLECTION_ENABLED")
 
     @field_validator("redis_broker_url", "redis_result_backend")
     @classmethod

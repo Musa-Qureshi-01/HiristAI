@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -13,6 +14,7 @@ import {
   type JobSearchResponse,
   type JobSummary,
 } from "@/lib/jobs";
+import { applicationsListUrl } from "@/features/applications/api/client";
 
 const REGIONS = [
   { value: "", label: "All regions" },
@@ -38,6 +40,7 @@ export function JobDiscovery({
   empty?: ReactNode;
 }) {
   const { getToken } = useAuth();
+  const router = useRouter();
   const [data, setData] = useState<JobSearchResponse>(
     initial ?? { items: jobs ?? [], total: total ?? 0, page: 1, page_size: 20 },
   );
@@ -47,6 +50,7 @@ export function JobDiscovery({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<JobDetail | null>(null);
+  const [applicationBusy, setApplicationBusy] = useState(false);
 
   async function runSearch(page = 1) {
     setLoading(true);
@@ -82,6 +86,29 @@ export function JobDiscovery({
       setSelected(await res.json());
     } catch {
       setError("Could not load job details.");
+    }
+  }
+
+  async function prepareApplication() {
+    if (!selected) return;
+    setApplicationBusy(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      const res = await fetch(applicationsListUrl(), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ job_id: selected.id }),
+      });
+      if (!res.ok) throw new Error("Application draft could not be created.");
+      router.push("/applications");
+    } catch {
+      setError("Could not start an application for this job.");
+    } finally {
+      setApplicationBusy(false);
     }
   }
 
@@ -208,14 +235,24 @@ export function JobDiscovery({
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border text-xs text-muted-foreground">
             <span>Sources tracked: {selected.provenance.length}</span>
-            <a
-              href={selected.apply_url ?? selected.canonical_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary underline"
-            >
-              View original posting
-            </a>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void prepareApplication()}
+                disabled={applicationBusy}
+                className="rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-60"
+              >
+                {applicationBusy ? "Starting…" : "Prepare application"}
+              </button>
+              <a
+                href={selected.apply_url ?? selected.canonical_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-primary underline"
+              >
+                View original posting
+              </a>
+            </div>
           </div>
         </section>
       )}

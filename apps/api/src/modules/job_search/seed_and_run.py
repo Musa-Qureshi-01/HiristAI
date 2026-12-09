@@ -74,7 +74,9 @@ def main() -> None:
 
         print("=== RUN 1: INITIAL DISCOVERY ===")
         with sessions.begin() as db:
-            sources = db.scalars(select(JobSource).where(JobSource.enabled.is_(True))).all()
+            sources = db.scalars(select(JobSource).where(
+                JobSource.enabled.is_(True), JobSource.source_kind == "general",
+            )).all()
             for source in sources:
                 run = run_source_discovery(db, source)
                 print(

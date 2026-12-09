@@ -35,13 +35,18 @@ type Draft = Omit<Company, "id" | "normalized_name" | "region" | "career_source_
   source_enabled: boolean;
   clear_source: boolean;
   sector_text: string;
+  official_domain_reference: string;
+  permission_reference: string;
+  ats_api_allowed: boolean;
+  generic_extraction_json: string;
 };
 
 const EMPTY_DRAFT: Draft = {
   name: "", domain: "", careers_url: "", sectors: [], sector_text: "",
   accepts_india_applicants: true, relocation_available: false, enabled: true,
   notes: "", provider_type: "", board_token_or_url: "", source_enabled: true,
-  clear_source: false,
+  clear_source: false, official_domain_reference: "", permission_reference: "",
+  ats_api_allowed: false, generic_extraction_json: "",
 };
 
 const API_URL = `${process.env.NEXT_PUBLIC_GATEWAY_URL || "http://localhost:4000"}/api/v1/job-ingestion/admin/companies`;
@@ -56,6 +61,8 @@ function fromCompany(company: Company): Draft {
     notes: company.notes ?? "", provider_type: company.provider_type ?? "",
     board_token_or_url: company.board_token_or_url ?? "",
     source_enabled: company.source_enabled, clear_source: false,
+    official_domain_reference: "", permission_reference: "", ats_api_allowed: false,
+    generic_extraction_json: "",
   };
 }
 
@@ -141,6 +148,53 @@ export function CompanyDirectory() {
       await loadCompanies();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the company.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function verifySource() {
+    if (!draft?.id) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    let generic_extraction: unknown = undefined;
+    if (draft.generic_extraction_json.trim()) {
+      try {
+        generic_extraction = JSON.parse(draft.generic_extraction_json);
+      } catch {
+        setError("Generic extraction configuration must be valid JSON.");
+        setSaving(false);
+        return;
+      }
+    }
+    try {
+      const response = await request(`${API_URL}/${draft.id}/verify`, {
+        method: "POST",
+        body: JSON.stringify({
+          official_domain_reference: draft.official_domain_reference.trim(),
+          permission_reference: draft.permission_reference.trim(),
+          ats_api_allowed: draft.ats_api_allowed,
+          ...(generic_extraction === undefined ? {} : { generic_extraction }),
+        }),
+      });
+      const verified = await response.json() as Company;
+      setDraft({
+        ...fromCompany(verified),
+        official_domain_reference: draft.official_domain_reference,
+        permission_reference: draft.permission_reference,
+        ats_api_allowed: draft.ats_api_allowed,
+        generic_extraction_json: draft.generic_extraction_json,
+      });
+      if (verified.career_source_status === "ready" && verified.source_id) {
+        setNotice("Career source verified. Enable daily scans and save the company to activate it.");
+      } else {
+        const reason = verified.career_validation?.reason;
+        setError(reason ? `Career source is not ready: ${reason}.` : "Career source is not ready for scanning.");
+      }
+      await loadCompanies();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not verify the career source.");
     } finally {
       setSaving(false);
     }
@@ -236,11 +290,22 @@ export function CompanyDirectory() {
               <div className="rounded-xl border border-border bg-surface-subtle p-4">
                 <div className="mb-3"><h3 className="font-semibold">Career source adapter</h3><p className="text-sm text-muted-foreground">Unknown or unsupported platforms remain pending and are not scanned.</p></div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Supported platform"><Select value={draft.provider_type} onChange={(event) => setDraft({ ...draft, provider_type: event.target.value })}><option value="">Pending adapter</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="jobspy">JobSpy</option></Select></Field>
+                  <Field label="Supported platform"><Select value={draft.provider_type} onChange={(event) => setDraft({ ...draft, provider_type: event.target.value })}><option value="">Pending adapter</option><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="generic_career">Generic career page</option><option value="jobspy">JobSpy</option></Select></Field>
                   <Field label="Board token or feed URL"><Input value={draft.board_token_or_url ?? ""} onChange={(event) => setDraft({ ...draft, board_token_or_url: event.target.value })} placeholder="Board token or public feed URL" disabled={!draft.provider_type} /></Field>
                 </div>
                 {draft.source_id && <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.source_enabled} onChange={(event) => setDraft({ ...draft, source_enabled: event.target.checked })} /> Enable daily scans for this source</label>}
               </div>
+
+              {draft.id && (
+                <div className="space-y-3 rounded-xl border border-border p-4">
+                  <div><h3 className="font-semibold">Verify career source</h3><p className="text-sm text-muted-foreground">Use an auditable domain record and permission reference. Generic pages also need a bounded extraction configuration.</p></div>
+                  <Field label="Official domain reference"><Input value={draft.official_domain_reference} onChange={(event) => setDraft({ ...draft, official_domain_reference: event.target.value })} placeholder="Operator record or approval reference" /></Field>
+                  <Field label="Permission reference"><Input value={draft.permission_reference} onChange={(event) => setDraft({ ...draft, permission_reference: event.target.value })} placeholder="Collection permission record" /></Field>
+                  <Toggle label="ATS API access is permitted" checked={draft.ats_api_allowed} onChange={(value) => setDraft({ ...draft, ats_api_allowed: value })} />
+                  <Field label="Generic extraction JSON" hint="Optional. Use only a reviewed declarative strategy."><textarea className="min-h-28 w-full rounded-[var(--btn-radius)] border border-input bg-surface px-3.5 py-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={draft.generic_extraction_json} onChange={(event) => setDraft({ ...draft, generic_extraction_json: event.target.value })} placeholder='{"strategies":[{"kind":"browser","rows":".job","title":"h2","url":"a","total":"#count"}]}' /></Field>
+                  <Button type="button" variant="outline" onClick={() => void verifySource()} disabled={saving || !draft.careers_url}>Verify career source</Button>
+                </div>
+              )}
 
               <div className="space-y-3 rounded-xl border border-border p-4">
                 <Toggle label="Accepts applicants from India" checked={draft.accepts_india_applicants} onChange={(value) => setDraft({ ...draft, accepts_india_applicants: value })} />

@@ -61,6 +61,18 @@ export class InternalJwtSigner {
     });
   }
 
+  public async signJobSearchOperatorToken(input: {
+    clerkUserId: string;
+    clerkSessionId: string;
+  }): Promise<string> {
+    return this.sign({
+      subject: input.clerkUserId,
+      sessionId: input.clerkSessionId,
+      scope: ["admin:jobs"],
+      ttlSeconds: Math.min(this.config.ttlSeconds, 60),
+    });
+  }
+
   public async getJwks(): Promise<AdditionalJwks> {
     const pem = Buffer.from(this.config.ed25519PrivateKeyBase64, "base64");
     const activePublicJwk = createPublicKey(pem).export({ format: "jwk" });
@@ -84,6 +96,7 @@ export class InternalJwtSigner {
     scope: string[];
     sessionId?: string;
     eventId?: string;
+    ttlSeconds?: number;
   }): Promise<string> {
     const signingKey = await this.getSigningKey();
     const claims: Record<string, string | string[]> = { scope: input.scope };
@@ -106,7 +119,7 @@ export class InternalJwtSigner {
       .setAudience(this.config.audience)
       .setSubject(input.subject)
       .setIssuedAt()
-      .setExpirationTime(`${this.config.ttlSeconds}s`)
+      .setExpirationTime(`${input.ttlSeconds ?? this.config.ttlSeconds}s`)
       .setJti(randomUUID())
       .sign(signingKey);
   }

@@ -8,6 +8,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from hiristai_database.job_models import Job, JobSource, JobSourceMapping
 from sqlalchemy import asc, or_, select
+
+from src.modules.job_search.api.admin_routes import (
+    require_admin as require_company_operator,
+)
+from src.modules.job_search.discovery.company_execution import run_manual_discovery
 from src.modules.user.auth import User, claims
 
 from .ingestion import run_source_discovery, verify_job_availability
@@ -222,25 +227,13 @@ def create_source(request: Request, payload: JobSourceCreate, admin: Admin):
 @router.post("/sources/{source_id}/discover", response_model=DiscoveryRunView)
 def trigger_source_discovery(request: Request, source_id: UUID, admin: Admin):
     """Run synchronous discovery for a source (admin-only)."""
-    del admin
-    with request.app.state.sessions.begin() as db:
-        source = db.get(JobSource, source_id)
-        if source is None:
-            raise HTTPException(404, "Job source not found.")
-        run = run_source_discovery(db, source)
-        return DiscoveryRunView(
-            id=run.id,
-            source_id=run.source_id,
-            status=run.status,
-            started_at=run.started_at,
-            finished_at=run.finished_at,
-            jobs_fetched=run.jobs_fetched,
-            jobs_created=run.jobs_created,
-            jobs_updated=run.jobs_updated,
-            jobs_deduped=run.jobs_deduped,
-            duration_ms=run.duration_ms,
-            error_message=run.error_message,
-        )
+    run = run_manual_discovery(
+        request.app.state.sessions, source_id, run_source_discovery,
+        authorize_company=lambda: require_company_operator(request, admin),
+    )
+    if run is None:
+        raise HTTPException(404, "Job source not found.")
+    return DiscoveryRunView.model_validate(run, from_attributes=True)
 
 
 @router.post("/jobs/{job_id}/verify")

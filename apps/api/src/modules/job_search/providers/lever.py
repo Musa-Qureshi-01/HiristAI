@@ -7,8 +7,8 @@ from typing import Any
 
 import httpx
 
-from .contracts import ProviderFetchResult, RawJobPosting
 from ..security import safe_http_get
+from .contracts import ProviderFetchResult, RawJobPosting
 
 
 def _parse_ms(ms: float | None) -> datetime | None:
@@ -43,25 +43,30 @@ class LeverProvider:
             return ProviderFetchResult(provider_type=self.provider_type, warnings=["Unexpected Lever payload."])
 
         company_name = (config or {}).get("company_name") or token.replace("-", " ").title()
-        jobs: list[RawJobPosting] = []
-        for item in items:
-            categories = item.get("categories") or {}
-            sections = [item.get("descriptionPlain") or item.get("description") or ""]
-            for lst in item.get("lists", []):
-                sections.append(f"{lst.get('text', '')}\n{lst.get('content', '')}")
-            jobs.append(
-                RawJobPosting(
-                    external_id=str(item["id"]),
-                    title=str(item.get("text") or "").strip(),
-                    company_name=company_name,
-                    source_url=str(item.get("hostedUrl") or ""),
-                    apply_url=str(item.get("applyUrl") or item.get("hostedUrl") or ""),
-                    location_raw=categories.get("location"),
-                    description_html_or_text="\n\n".join(s for s in sections if s),
-                    remote_hint=item.get("workplaceType"),
-                    employment_type_hint=categories.get("commitment"),
-                    posted_at=_parse_ms(item.get("createdAt")),
-                    raw_metadata={"team": categories.get("team")},
-                )
-            )
+        jobs = [self.parse_posting(item, company_name) for item in items]
         return ProviderFetchResult(provider_type=self.provider_type, jobs=jobs)
+
+    @staticmethod
+    def parse_posting(item: dict, company_name: str) -> RawJobPosting:
+        categories = item.get("categories") or {}
+        sections = [item.get("descriptionPlain") or item.get("description") or ""]
+        for lst in item.get("lists", []):
+            sections.append(f"{lst.get('text', '')}\n{lst.get('content', '')}")
+        return RawJobPosting(
+            external_id=str(item["id"]),
+            title=str(item.get("text") or "").strip(),
+            company_name=company_name,
+            source_url=str(item.get("hostedUrl") or ""),
+            apply_url=str(item.get("applyUrl") or item.get("hostedUrl") or ""),
+            location_raw=categories.get("location"),
+            description_html_or_text="\n\n".join(s for s in sections if s),
+            remote_hint=item.get("workplaceType"),
+            employment_type_hint=categories.get("commitment"),
+            posted_at=_parse_ms(item.get("createdAt")),
+            raw_metadata={"team": categories.get("team")},
+        )
+
+    def fetch_company_jobs(self, token: str, *, config: dict | None = None) -> ProviderFetchResult:
+        from .ats_snapshots import fetch_ats_snapshot
+
+        return fetch_ats_snapshot(self.provider_type, token, self.parse_posting, config, self._client)
