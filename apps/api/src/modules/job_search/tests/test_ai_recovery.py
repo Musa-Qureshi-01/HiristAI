@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 from hirest_ai import litellm_adapter
-
 from src.modules.job_search.discovery.ai_recovery import RecoveryLimits, recover
 from src.modules.job_search.providers.contracts import ProviderFetchResult
 

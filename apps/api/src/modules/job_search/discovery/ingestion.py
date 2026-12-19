@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..providers.contracts import JobProvider, ProviderFetchResult, RawJobPosting
-from ..providers.registry import get_provider
+from ..providers.registry import REMOTE_FEED_TYPES, get_provider
 from ..security import (
     UnsafeUrlError,
     sanitize_external_html,
@@ -80,7 +80,8 @@ def _upsert_job_from_raw(
     verified_company: Company | None = None,
 ) -> tuple[str, Job]:
     """Normalize, deduplicate, and upsert a single posting. Returns ('created'|'updated'|'deduped', Job)."""
-    clean_desc = sanitize_external_html(raw.description_html_or_text)
+    metadata_only = verified_company is not None and (source.config or {}).get("metadata_only") is True
+    clean_desc = "" if metadata_only else sanitize_external_html(raw.description_html_or_text)
     content_hash = compute_content_hash(clean_desc)
     canonical = canonicalize_url(raw.source_url)
     if not verified_urls:
@@ -93,6 +94,11 @@ def _upsert_job_from_raw(
     seniority = infer_seniority(raw.title)
     fingerprint = compute_fingerprint(raw.company_name, raw.title, country or region)
     company = verified_company or _get_or_create_company(db, raw.company_name, region, cache=companies_cache)
+    if not metadata_only and (company.career_validation or {}).get("metadata_only") is True:
+        raise ValueError("This company requires metadata-only collection.")
+    if metadata_only:
+        country, region = "IN", "india"
+        remote_type = emp_type = seniority = "unknown"
 
     mapping = (
         mappings_cache.get(raw.external_id)
@@ -111,6 +117,15 @@ def _upsert_job_from_raw(
         job.last_seen_at = now
         if verified_company is not None:
             mapping.source_url = canonical
+            if metadata_only:
+                job.title = raw.title[:512]
+                job.normalized_title = normalize_text_key(raw.title)[:512]
+                job.location_raw = raw.location_raw[:255] if raw.location_raw else None
+                if job.apply_url != apply_url:
+                    job.apply_url = apply_url
+                    job.verification_status = "unverified"
+                    job.last_verified_at = None
+                return "updated", job
             if clean_desc:
                 mapping.raw_hash = content_hash
                 job.content_hash = content_hash
@@ -151,7 +166,7 @@ def _upsert_job_from_raw(
         if jobs_by_url is not None
         else db.scalar(select(Job).where(Job.canonical_url == canonical))
     )
-    if existing is None:
+    if existing is None and not metadata_only:
         existing = (
             jobs_by_fp.get(fingerprint)
             if jobs_by_fp is not None
@@ -185,7 +200,7 @@ def _upsert_job_from_raw(
         existing.ghost_risk_signals = signals
         return "deduped", existing
 
-    score, signals = compute_ghost_risk_signals(
+    score, signals = (0.0, []) if metadata_only else compute_ghost_risk_signals(
         posted_at=raw.posted_at,
         first_seen_at=now,
         last_verified_at=None,
@@ -223,7 +238,8 @@ def _upsert_job_from_raw(
         ghost_risk_signals=signals,
     )
     db.add(job)
-    enrich_job_record(job, use_llm=use_llm)
+    if not metadata_only:
+        enrich_job_record(job, use_llm=use_llm)
 
     if jobs_by_id is not None:
         jobs_by_id[job.id] = job
@@ -245,16 +261,15 @@ def _upsert_job_from_raw(
     db.add(new_mapping)
     if mappings_cache is not None:
         mappings_cache[raw.external_id] = new_mapping
-    db.add(
-        OutboxEvent(
+    if not metadata_only:
+        db.add(OutboxEvent(
             id=uuid4(),
             aggregate_type="job",
             aggregate_id=str(job.id),
             event_type="job.discovered",
             payload={"job_id": str(job.id), "source_id": str(source.id)},
             idempotency_key=f"job.discovered:{job.id}:{content_hash[:16]}",
-        )
-    )
+        ))
     return "created", job
 
 
@@ -269,6 +284,8 @@ def persist_discovery_postings(
     verified_urls: bool = False,
 ) -> None:
     """Persist one fetched result without refetching the provider."""
+    if source.provider_type.lower() in REMOTE_FEED_TYPES or fetched.provider_type.lower() in REMOTE_FEED_TYPES:
+        raise ValueError("Remote feed publication is disabled pending release approval.")
     run.jobs_fetched = len(fetched.jobs)
 
     mappings_cache = {
@@ -319,6 +336,14 @@ def run_source_discovery(
 ) -> DiscoveryRun:
     """Execute one idempotent discovery run with circuit-breaker protection."""
     now = datetime.now(UTC)
+    if source.provider_type.lower() in REMOTE_FEED_TYPES:
+        run = DiscoveryRun(
+            source_id=source.id, status="failed", started_at=now, finished_at=now,
+            duration_ms=0.0, error_message="Remote feed collection is disabled pending release approval.",
+        )
+        db.add(run)
+        db.flush()
+        return run
     if source.source_kind == "company_career":
         run = DiscoveryRun(
             source_id=source.id, status="failed", started_at=now, finished_at=now,

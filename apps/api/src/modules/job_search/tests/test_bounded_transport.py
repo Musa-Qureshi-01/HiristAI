@@ -2,7 +2,6 @@ import asyncio
 
 import httpx
 import pytest
-
 from src.modules.job_search import security
 from src.modules.jobs import security as legacy_security
 

@@ -92,7 +92,7 @@ def refresh_candidate_matching(clerk_id: str, use_ai: bool = False) -> dict:
 def embed_new_jobs(batch_size: int = 20) -> dict:
     """Embed active jobs missing a current JobEmbedding via AIGateway."""
     from hirest_ai import AIGateway
-    from hiristai_database.job_models import Job
+    from hiristai_database.job_models import Job, metadata_only_job
     from hiristai_database.matching_models import JobEmbedding
     from sqlalchemy import select
 
@@ -101,7 +101,9 @@ def embed_new_jobs(batch_size: int = 20) -> dict:
     try:
         gateway = AIGateway.from_env("packages/ai/.env")
         with sessions.begin() as db:
-            jobs = db.scalars(select(Job).where(Job.status == "active").limit(batch_size * 2)).all()
+            jobs = db.scalars(
+                select(Job).where(Job.status == "active", ~metadata_only_job()).limit(batch_size * 2)
+            ).all()
             existing = {
                 je.job_id: je.content_hash
                 for je in db.scalars(

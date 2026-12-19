@@ -86,7 +86,7 @@ class ResumeParse(Base):
     result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
-from .application_models import (  # noqa: E402, F401
+from .application_models import (  # noqa: F401
     Application,
     ApplicationAnswer,
     ApplicationApproval,
@@ -98,7 +98,17 @@ from .application_models import (  # noqa: E402, F401
     CandidateAnswerBank,
     SubmissionReceipt,
 )
-from .job_models import (  # noqa: E402, F401
+from .integration_models import (  # noqa: F401
+    IntegrationConnection,
+    IntegrationCredential,
+    IntegrationSyncCursor,
+    IntegrationSyncRun,
+    OAuthState,
+    RecruitmentMessage,
+    ResponseApplicationLink,
+    ResponseClassification,
+)
+from .job_models import (  # noqa: F401
     Company,
     DiscoveryRun,
     Job,
@@ -107,7 +117,13 @@ from .job_models import (  # noqa: E402, F401
     JobVerificationLog,
     OutboxEvent,
 )
-from .matching_models import (  # noqa: E402, F401
+from .jobspy_models import (  # noqa: F401
+    JobSpyBoardState,
+    JobSpyFeedCheckpoint,
+    JobSpyObservation,
+    JobSpyPilotRun,
+)
+from .matching_models import (  # noqa: F401
     CandidateContextVersion,
     CandidateEmbedding,
     CandidateEvidence,
@@ -119,38 +135,7 @@ from .matching_models import (  # noqa: E402, F401
     RecommendationFeedback,
     SkillTaxonomyEntry,
 )
-from .resume_models import (  # noqa: E402, F401
-    CoverLetter,
-    CoverLetterVersion,
-    DocumentArtifact,
-    Resume,
-    ResumeAssessment,
-    ResumeSuggestion,
-    ResumeTemplate,
-    ResumeVersion,
-    TailoringRun,
-)
-from .integration_models import (  # noqa: E402, F401
-    IntegrationConnection,
-    IntegrationCredential,
-    IntegrationSyncCursor,
-    IntegrationSyncRun,
-    OAuthState,
-    RecruitmentMessage,
-    ResponseApplicationLink,
-    ResponseClassification,
-)
-from .tracking_models import (  # noqa: E402, F401
-    ApplicationNote,
-    ApplicationTrackingRecord,
-    Assessment,
-    CalendarEventBinding,
-    CalendarSyncCursor,
-    CareerEvent,
-    InterviewRound,
-    RecruitmentOutcomeEvent,
-)
-from .notification_models import (  # noqa: E402, F401
+from .notification_models import (  # noqa: F401
     DigestRun,
     FollowupDraft,
     FollowupSchedule,
@@ -161,4 +146,35 @@ from .notification_models import (  # noqa: E402, F401
     NotificationDelivery,
     NotificationPreference,
     NotificationSchedule,
+)
+from .remote_feed_models import (  # noqa: F401
+    RemoteFeedCheckpoint,
+    RemoteFeedIndiaCheckpoint,
+    RemoteFeedObservation,
+    RemoteFeedOpening,
+    RemoteFeedRun,
+    RemoteFeedSource,
+    RemoteFeedVerificationCheck,
+    RemoteFeedVerificationEpoch,
+)
+from .resume_models import (  # noqa: F401
+    CoverLetter,
+    CoverLetterVersion,
+    DocumentArtifact,
+    Resume,
+    ResumeAssessment,
+    ResumeSuggestion,
+    ResumeTemplate,
+    ResumeVersion,
+    TailoringRun,
+)
+from .tracking_models import (  # noqa: F401
+    ApplicationNote,
+    ApplicationTrackingRecord,
+    Assessment,
+    CalendarEventBinding,
+    CalendarSyncCursor,
+    CareerEvent,
+    InterviewRound,
+    RecruitmentOutcomeEvent,
 )

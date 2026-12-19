@@ -2,7 +2,6 @@ import asyncio
 
 import httpx
 import pytest
-
 from src.modules.job_search import security
 from src.modules.job_search.providers import generic_career
 from src.modules.job_search.providers.generic_browser import render_document

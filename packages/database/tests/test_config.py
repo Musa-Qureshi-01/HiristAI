@@ -1,4 +1,5 @@
 import pytest
+
 from hiristai_database.config import database_url
 
 

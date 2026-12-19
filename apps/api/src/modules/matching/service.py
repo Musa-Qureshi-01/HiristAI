@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from hiristai_database.job_models import Job, OutboxEvent
+from hiristai_database.job_models import Job, OutboxEvent, metadata_only_job
 from hiristai_database.matching_models import (
     CandidateContextVersion,
     CandidateEvidence,
@@ -511,7 +511,7 @@ def get_match_detail(
     db: Session, clerk_id: str, job_id: UUID, *, force_ai: bool = False
 ) -> MatchDetailView:
     profile = _require_active_profile(db, clerk_id)
-    job = db.get(Job, job_id)
+    job = db.scalar(select(Job).where(Job.id == job_id, ~metadata_only_job()))
     if job is None:
         raise HTTPException(404, "Job not found.")
     ctx = _ensure_context_version(db, profile)
@@ -604,7 +604,7 @@ def get_match_detail(
 
 def submit_feedback(db: Session, clerk_id: str, payload: FeedbackCreate) -> dict:
     profile = _require_active_profile(db, clerk_id)
-    job = db.get(Job, payload.job_id)
+    job = db.scalar(select(Job).where(Job.id == payload.job_id, ~metadata_only_job()))
     if job is None:
         raise HTTPException(404, "Job not found.")
 

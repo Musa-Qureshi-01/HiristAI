@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -28,16 +29,17 @@ JsonCol = JSONB().with_variant(
 
 class ApplicationTrackingRecord(Base):
     __tablename__ = "application_tracking_records"
+    __table_args__ = (Index("ix_app_tracking_profile_stage", "profile_id", "outcome_stage"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     application_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("applications.id", ondelete="SET NULL"), unique=True
     )
     job_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("jobs.id", ondelete="SET NULL"), index=True
+        ForeignKey("jobs.id", ondelete="SET NULL")
     )
     provenance: Mapped[str] = mapped_column(String(32), default="hirist_submitted")  # hirist_submitted | candidate_external
     company_name: Mapped[str] = mapped_column(String(255))
@@ -45,7 +47,7 @@ class ApplicationTrackingRecord(Base):
     location: Mapped[str] = mapped_column(String(255), default="")
     source_url: Mapped[str] = mapped_column(String(1024), default="")
     source_name: Mapped[str] = mapped_column(String(128), default="HiristAI")
-    outcome_stage: Mapped[str] = mapped_column(String(32), default="APPLIED", index=True)
+    outcome_stage: Mapped[str] = mapped_column(String(32), default="APPLIED")
     applied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     resume_version_id: Mapped[UUID | None] = mapped_column()
@@ -60,10 +62,11 @@ class ApplicationTrackingRecord(Base):
 
 class RecruitmentOutcomeEvent(Base):
     __tablename__ = "recruitment_outcome_events"
+    __table_args__ = (Index("ix_outcome_events_tracking", "tracking_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tracking_id: Mapped[UUID] = mapped_column(
-        ForeignKey("application_tracking_records.id", ondelete="CASCADE"), index=True
+        ForeignKey("application_tracking_records.id", ondelete="CASCADE")
     )
     from_stage: Mapped[str | None] = mapped_column(String(32))
     to_stage: Mapped[str] = mapped_column(String(32))
@@ -77,13 +80,14 @@ class RecruitmentOutcomeEvent(Base):
 
 class ApplicationNote(Base):
     __tablename__ = "application_notes"
+    __table_args__ = (Index("ix_app_notes_tracking", "tracking_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tracking_id: Mapped[UUID] = mapped_column(
-        ForeignKey("application_tracking_records.id", ondelete="CASCADE"), index=True
+        ForeignKey("application_tracking_records.id", ondelete="CASCADE")
     )
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -94,18 +98,19 @@ class ApplicationNote(Base):
 
 class InterviewRound(Base):
     __tablename__ = "interview_rounds"
+    __table_args__ = (Index("ix_interview_rounds_profile_start", "profile_id", "starts_at"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tracking_id: Mapped[UUID] = mapped_column(
-        ForeignKey("application_tracking_records.id", ondelete="CASCADE"), index=True
+        ForeignKey("application_tracking_records.id", ondelete="CASCADE")
     )
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     round_number: Mapped[int] = mapped_column(Integer, default=1)
     interview_type: Mapped[str] = mapped_column(String(48), default="technical")
     title: Mapped[str] = mapped_column(String(255))
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     original_timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     status: Mapped[str] = mapped_column(String(24), default="PROPOSED")  # PROPOSED|SCHEDULED|RESCHEDULED|COMPLETED|CANCELLED|NO_SHOW
@@ -126,18 +131,19 @@ class InterviewRound(Base):
 
 class Assessment(Base):
     __tablename__ = "assessments"
+    __table_args__ = (Index("ix_assessments_profile_deadline", "profile_id", "deadline_at"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tracking_id: Mapped[UUID] = mapped_column(
-        ForeignKey("application_tracking_records.id", ondelete="CASCADE"), index=True
+        ForeignKey("application_tracking_records.id", ondelete="CASCADE")
     )
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     assessment_type: Mapped[str] = mapped_column(String(48), default="coding")
     title: Mapped[str] = mapped_column(String(255))
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     original_timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     assessment_url: Mapped[str] = mapped_column(String(1024), default="")
     instructions: Mapped[str] = mapped_column(Text, default="")
@@ -154,13 +160,14 @@ class Assessment(Base):
 
 class CareerEvent(Base):
     __tablename__ = "career_events"
+    __table_args__ = (Index("ix_career_events_profile_range", "profile_id", "starts_at"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     tracking_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("application_tracking_records.id", ondelete="SET NULL"), index=True
+        ForeignKey("application_tracking_records.id", ondelete="SET NULL")
     )
     interview_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("interview_rounds.id", ondelete="SET NULL")
@@ -171,7 +178,7 @@ class CareerEvent(Base):
     event_type: Mapped[str] = mapped_column(String(32), default="custom")  # interview|assessment_deadline|application_deadline|prep|follow_up|custom
     title: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     all_day: Mapped[bool] = mapped_column(Boolean, default=False)
     original_timezone: Mapped[str] = mapped_column(String(64), default="UTC")
@@ -194,10 +201,10 @@ class CalendarEventBinding(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     career_event_id: Mapped[UUID] = mapped_column(
-        ForeignKey("career_events.id", ondelete="CASCADE"), index=True
+        ForeignKey("career_events.id", ondelete="CASCADE")
     )
     connection_id: Mapped[UUID] = mapped_column(
-        ForeignKey("integration_connections.id", ondelete="CASCADE"), index=True
+        ForeignKey("integration_connections.id", ondelete="CASCADE")
     )
     calendar_id: Mapped[str] = mapped_column(String(255), default="primary")
     external_event_id: Mapped[str] = mapped_column(String(512))
@@ -216,7 +223,7 @@ class CalendarSyncCursor(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     connection_id: Mapped[UUID] = mapped_column(
-        ForeignKey("integration_connections.id", ondelete="CASCADE"), index=True
+        ForeignKey("integration_connections.id", ondelete="CASCADE")
     )
     calendar_id: Mapped[str] = mapped_column(String(255), default="primary")
     cursor_type: Mapped[str] = mapped_column(String(32))  # sync_token | delta_link

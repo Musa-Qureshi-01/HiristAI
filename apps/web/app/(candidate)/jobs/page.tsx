@@ -41,7 +41,7 @@ export default async function JobsPage() {
       </div>
       <h1 className="heading-sub">Job discovery</h1>
       <p className="mt-2 mb-8 text-sm text-muted-foreground">
-        Search verified openings from direct ATS feeds and permitted sources.
+        Search openings from employer career sites and job boards.
       </p>
       <JobDiscovery initial={initial} />
     </main>

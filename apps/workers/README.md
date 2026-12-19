@@ -20,7 +20,7 @@ docker compose -f apps/workers/docker-compose.redis.yml up -d
 
 # 2. Create venv and install workers and their local packages
 uv venv apps/workers/.venv --python 3.12
-uv pip install --python apps/workers/.venv/Scripts/python.exe -e "apps/workers[dev]" -e packages/database -e packages/documents -e packages/ai
+uv pip install --python apps/workers/.venv/Scripts/python.exe -e "apps/workers[dev]" -e apps/api -e packages/database -e packages/documents -e packages/ai -e packages/browser-automation -e packages/integrations
 ```
 
 Apply the [database migration and grants](../../packages/database/README.md) and

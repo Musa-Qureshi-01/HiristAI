@@ -3,6 +3,7 @@
 import re
 
 from ..security import sanitize_external_html
+from .normalization import infer_remote_type
 
 _ADJACENT = re.compile(
     r"\b(?:technical (?:product|program|project) manager|technical writer|ux designer|ui designer|"
@@ -14,16 +15,21 @@ _TECHNICAL = re.compile(
     r"devops|network|mobile|embedded|systems) (?:engineer|developer|architect)|"
     r"(?:software|web|mobile|iOS|Android|Python|Java|JavaScript|React|Golang|Rust) developer|"
     r"data scientist|cybersecurity analyst|database administrator|engineering manager|"
-    r"software development engineer|machine learning scientist)\b", re.IGNORECASE,
+    r"software (?:development|test) engineer|machine learning scientist)\b", re.IGNORECASE,
 )
 _EXCLUDED = re.compile(r"\b(?:recruiter|talent acquisition|sales|account executive|marketing|human resources)\b", re.IGNORECASE)
-_INDIA = re.compile(r"\b(?:india|bengaluru|bangalore|hyderabad|chennai|pune|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad)\b", re.IGNORECASE)
+_INDIA = re.compile(
+    r"\b(?:india|bengaluru|bangalore|hyderabad|chennai|pune|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad)\b"
+    r"|,\s*(?:IN|IND)(?=\s*(?:$|[;,/)]))", re.IGNORECASE,
+)
 _INDIA_EXCLUDED = re.compile(
     r"\b(?:excluding|except) india\b|\bindia\b[^.!?;\n]{0,45}\b(?:ineligible|not eligible|not considered|not accepted|excluded)\b", re.IGNORECASE,
 )
 _INDIA_ACCEPTED = re.compile(
     r"\b(?:applicants?|candidates?) (?:based in|from|in) india\b[^.!?;\n]{0,45}\b(?:eligible|welcome|accepted|may apply)\b|"
-    r"\b(?:open to|eligible to|welcome) (?:applicants?|candidates?) (?:from|in|based in) india\b|"
+    r"\b(?:open to|eligible to|welcome) (?:applicants?|candidates?) (?:from|in|based in) india\b", re.IGNORECASE,
+)
+_WORLDWIDE_ACCEPTED = re.compile(
     r"\b(?:open to (?:applicants|candidates) worldwide|(?:applicants|candidates) worldwide (?:welcome|may apply)|"
     r"work from anywhere in the world)\b", re.IGNORECASE,
 )
@@ -58,12 +64,16 @@ def _support(lines, positive, negative):
     return None
 
 
-def assess_india(posting):
+def assess_india(posting, *, india_based_only=False):
     text = sanitize_external_html(posting.description_html_or_text[:64_000])
     lines = [line.strip() for line in re.split(r"[!?;\n]|(?<=\.)\s+", text) if line.strip()]
     location = (posting.location_raw or "").strip()[:240]
     country = str(posting.raw_metadata.get("work_location_country") or "").strip()[:120]
-    positive = next((line for line in lines if _INDIA_ACCEPTED.search(line) and not _NEGATED_ACCESS.search(line)), None)
+    remote = infer_remote_type(posting.remote_hint, location, posting.title) == "remote"
+    positive = next((line for line in lines if not _NEGATED_ACCESS.search(line) and (
+        (_INDIA_ACCEPTED.search(line) and (not india_based_only or remote))
+        or (not india_based_only and _WORLDWIDE_ACCEPTED.search(line))
+    )), None)
     if not positive and _INDIA.search(location) and not _INDIA_EXCLUDED.search(location):
         positive = location
     elif not positive and country.casefold() in {"in", "ind", "india"}:

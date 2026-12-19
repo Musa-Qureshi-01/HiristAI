@@ -20,7 +20,6 @@ from hiristai_database.job_models import (
 )
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
-
 from src.modules.job_search.discovery import ai_recovery
 from src.modules.job_search.discovery import company_execution as execution
 from src.modules.job_search.providers import generic_career
@@ -132,6 +131,122 @@ def test_concurrent_duplicate_and_manual_delivery_share_one_claim(harness):
         job = db.scalar(select(Job))
         assert job.verification_status == "unverified"
         assert event.payload == {"job_id": str(job.id), "source_id": str(source_id)}
+
+
+def test_india_technical_scope_keeps_only_explicit_work_locations(harness):
+    service, sessions, time, _ = harness
+    source_id = UUID(int=1)
+    with sessions.begin() as db:
+        db.get(JobSource, source_id).config = {"india_technical_only": True}
+
+    scope = [
+        ("local", "Software Test Engineer I", "Mumbai, IND", ""),
+        ("india-remote", "Software Engineer", "Remote", "Applicants based in India are welcome."),
+        ("global", "Software Engineer", "Remote", "Applicants worldwide may apply."),
+        ("foreign", "Software Engineer", "London", "Applicants based in India are welcome."),
+        ("conflicting", "Software Engineer", "Bengaluru", "This position is United States only."),
+        ("adjacent", "Technical Program Manager", "Bengaluru", ""),
+    ]
+
+    def collect(spec):
+        return ProviderFetchResult(provider_type=spec.provider_type, completeness="complete", jobs=[
+            RawJobPosting(
+                external_id=key, company_name=spec.company_name, title=title,
+                source_url=f"https://{spec.board_token}.example.com/jobs/{key}",
+                location_raw=location, description_html_or_text=description,
+            ) for key, title, location, description in scope
+        ])
+
+    service.collector = collect
+    run = service.manual(source_id)
+    assert run.status == "completed" and run.jobs_fetched == len(scope)
+    with sessions() as db:
+        mappings = db.scalars(select(JobSourceMapping)).all()
+        assert {mapping.external_id for mapping in mappings} == {"local", "india-remote"}
+        jobs = db.scalars(select(Job)).all()
+        assert all(job.india_eligibility == "eligible" and job.verification_status == "unverified" for job in jobs)
+
+    scope[0] = ("local", "Software Test Engineer I", "London", "")
+    time[0] += execution.DAY
+    assert service.manual(source_id).status == "completed"
+    with sessions() as db:
+        mapping = db.scalar(select(JobSourceMapping).where(JobSourceMapping.external_id == "local"))
+        assert not mapping.presence_active
+        assert db.get(Job, mapping.job_id).status == "closed"
+
+
+def test_metadata_catalog_requires_verified_opening_apply_path(harness, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.modules.job_search.api import candidate_routes
+    from src.modules.job_search.verification import availability
+    from src.modules.matching.repository import list_active_jobs
+    from src.modules.user.auth import current_user
+
+    service, sessions, _, _ = harness
+    source_id = UUID(int=1)
+    posting_id = "d0c6cf8b-06ea-4a4d-a64e-5434548e3aef"
+    apply_url = f"https://jobs.lever.co/employer1/{posting_id}/apply"
+    with sessions.begin() as db:
+        source = db.get(JobSource, source_id)
+        source.config = {"metadata_only": True, "india_technical_only": True}
+        db.get(Company, source.company_id).career_validation = {"metadata_only": True}
+    posting = RawJobPosting(
+        external_id=posting_id, title="Software Engineer", company_name="Employer1",
+        source_url=apply_url, apply_url=apply_url, location_raw="Mumbai",
+        description_html_or_text="Description that must be discarded", salary_min=10, raw_metadata={"other": "ignored"},
+    )
+    service.collector = lambda _: ProviderFetchResult(
+        provider_type="lever", completeness="complete", jobs=[posting],
+    )
+    assert service.manual(source_id).status == "completed"
+    with sessions() as db:
+        job = db.scalar(select(Job))
+        job_id = job.id
+        assert job.country == "IN" and job.verification_status == "unverified"
+        assert job.description_text == "" and not job.skills and job.salary_min is None
+        assert db.scalar(select(OutboxEvent)) is None
+        assert list_active_jobs(db) == []
+
+    app = FastAPI()
+    app.include_router(candidate_routes.router)
+    app.state.sessions = sessions
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(user_id="user_fixture")
+    detail = f"/jobs/{job_id}"
+    reply_state = [apply_url, '<form id="application-form"><input name="name"><input name="email"></form>', 200]
+
+    def probe(url, *, allowed_hosts, **_):
+        assert url == apply_url and allowed_hosts == {"jobs.lever.co"}
+        return httpx.Response(reply_state[2], text=reply_state[1], request=httpx.Request("GET", reply_state[0]))
+
+    monkeypatch.setattr(availability, "safe_http_get", probe)
+    with TestClient(app) as client:
+        assert client.get("/jobs").json()["items"] == []
+        assert client.get(detail).status_code == 404
+        with sessions.begin() as db:
+            assert availability.verify_job_availability(db, db.get(Job, job_id)).outcome == "active"
+        visible = client.get(detail).json()
+        assert client.get("/jobs").json()["items"] == [visible]
+        assert visible == {
+            "metadata_only": True, "id": str(job_id), "title": "Software Engineer",
+            "company_name": "Employer1", "location_raw": "Mumbai", "apply_url": apply_url,
+        }
+
+        with sessions.begin() as db:
+            source = db.get(JobSource, source_id)
+            source.configuration_version += 1
+        assert client.get(detail).status_code == 404
+
+        for target, body, code in (
+            ("https://jobs.lever.co/employer1", reply_state[1], 200),
+            (apply_url, '<form><input name="name"><input name="email"></form>', 200),
+            (apply_url, "<p>Applications have closed.</p>", 200),
+            (apply_url, "", 404),
+        ):
+            reply_state[:] = [target, body, code]
+            with sessions.begin() as db:
+                availability.verify_job_availability(db, db.get(Job, job_id))
+            assert client.get(detail).status_code == 404
 
 
 def test_failed_publish_worker_loss_backoff_and_stale_fence(harness):

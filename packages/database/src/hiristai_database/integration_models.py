@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -30,14 +31,15 @@ JsonCol = JSONB().with_variant(
 class IntegrationConnection(Base):
     __tablename__ = "integration_connections"
     __table_args__ = (
+        Index("ix_integ_conn_profile", "profile_id"),
         UniqueConstraint("profile_id", "provider", "external_account_id", name="uq_integ_conn_account"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
-    provider: Mapped[str] = mapped_column(String(32), index=True)  # google_gmail | microsoft_outlook
+    provider: Mapped[str] = mapped_column(String(32))  # google_gmail | microsoft_outlook
     external_account_id: Mapped[str] = mapped_column(String(255))
     account_email: Mapped[str] = mapped_column(String(320))
     scopes_json: Mapped[list] = mapped_column(JsonCol, default=list)
@@ -55,9 +57,9 @@ class OAuthState(Base):
     __tablename__ = "oauth_states"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    state_token: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    state_token: Mapped[str] = mapped_column(String(128), unique=True)
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     provider: Mapped[str] = mapped_column(String(32))
     code_verifier: Mapped[str] = mapped_column(String(256))
@@ -100,10 +102,11 @@ class IntegrationSyncCursor(Base):
 
 class IntegrationSyncRun(Base):
     __tablename__ = "integration_sync_runs"
+    __table_args__ = (Index("ix_sync_runs_conn", "connection_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     connection_id: Mapped[UUID] = mapped_column(
-        ForeignKey("integration_connections.id", ondelete="CASCADE"), index=True
+        ForeignKey("integration_connections.id", ondelete="CASCADE")
     )
     status: Mapped[str] = mapped_column(String(24), default="running")  # running | completed | failed
     messages_fetched: Mapped[int] = mapped_column(Integer, default=0)
@@ -117,42 +120,44 @@ class IntegrationSyncRun(Base):
 class RecruitmentMessage(Base):
     __tablename__ = "recruitment_messages"
     __table_args__ = (
+        Index("ix_recruit_msg_profile_recv", "profile_id", "received_at"),
         UniqueConstraint("connection_id", "provider_message_id", name="uq_recruit_msg_dedup"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     connection_id: Mapped[UUID] = mapped_column(
-        ForeignKey("integration_connections.id", ondelete="CASCADE"), index=True
+        ForeignKey("integration_connections.id", ondelete="CASCADE")
     )
     provider_message_id: Mapped[str] = mapped_column(String(255))
-    thread_id: Mapped[str] = mapped_column(String(255), default="", index=True)
+    thread_id: Mapped[str] = mapped_column(String(255), default="")
     sender_email: Mapped[str] = mapped_column(String(320), default="")
     sender_name: Mapped[str] = mapped_column(String(255), default="")
-    sender_domain: Mapped[str] = mapped_column(String(255), default="", index=True)
+    sender_domain: Mapped[str] = mapped_column(String(255), default="")
     subject: Mapped[str] = mapped_column(String(512), default="")
     snippet: Mapped[str] = mapped_column(Text, default="")
     sanitized_html: Mapped[str] = mapped_column(Text, default="")
     body_text: Mapped[str] = mapped_column(Text, default="")
     extracted_links_json: Mapped[list] = mapped_column(JsonCol, default=list)
     source_web_url: Mapped[str] = mapped_column(String(1024), default="")
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ResponseClassification(Base):
     __tablename__ = "response_classifications"
+    __table_args__ = (Index("ix_resp_cls_profile_review", "profile_id", "needs_review"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     message_id: Mapped[UUID] = mapped_column(
         ForeignKey("recruitment_messages.id", ondelete="CASCADE"), unique=True
     )
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
-    category: Mapped[str] = mapped_column(String(48), index=True)
+    category: Mapped[str] = mapped_column(String(48))
     classifier_version: Mapped[str] = mapped_column(String(32), default="det-v1")
     classification_source: Mapped[str] = mapped_column(String(24), default="deterministic")
     employer_name: Mapped[str] = mapped_column(String(255), default="")
@@ -166,23 +171,24 @@ class ResponseClassification(Base):
     requested_action: Mapped[str] = mapped_column(String(512), default="")
     evidence_refs_json: Mapped[list] = mapped_column(JsonCol, default=list)
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
-    needs_review: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ResponseApplicationLink(Base):
     __tablename__ = "response_application_links"
+    __table_args__ = (Index("ix_resp_app_links_cls", "classification_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     classification_id: Mapped[UUID] = mapped_column(
-        ForeignKey("response_classifications.id", ondelete="CASCADE"), index=True
+        ForeignKey("response_classifications.id", ondelete="CASCADE")
     )
     application_id: Mapped[UUID] = mapped_column(
-        ForeignKey("applications.id", ondelete="CASCADE"), index=True
+        ForeignKey("applications.id", ondelete="CASCADE")
     )
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
     link_source: Mapped[str] = mapped_column(String(24), default="deterministic")  # deterministic | manual
     confidence: Mapped[float] = mapped_column(Float, default=0.0)

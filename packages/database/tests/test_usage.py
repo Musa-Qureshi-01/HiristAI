@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 from botocore.exceptions import EndpointConnectionError
+
 from hiristai_database import usage
 
 

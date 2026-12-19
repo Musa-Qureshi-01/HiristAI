@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from hiristai_database.job_models import Job
+from hiristai_database.job_models import Job, metadata_only_job
 from hiristai_database.matching_models import (
     CandidateContextVersion,
     CandidateEmbedding,
@@ -78,7 +78,7 @@ def mark_recommendations_stale(db: Session, profile_id: UUID) -> None:
 def list_active_jobs(db: Session, *, limit: int = 300) -> list[Job]:
     return list(
         db.scalars(
-            select(Job).where(Job.status == "active").order_by(desc(Job.last_seen_at)).limit(limit)
+            select(Job).where(Job.status == "active", ~metadata_only_job()).order_by(desc(Job.last_seen_at)).limit(limit)
         ).all()
     )
 
@@ -116,7 +116,7 @@ def list_recommendations_with_jobs(
         select(Recommendation, Job, MatchEvaluation)
         .join(Job, Recommendation.job_id == Job.id)
         .join(MatchEvaluation, Recommendation.evaluation_id == MatchEvaluation.id)
-        .where(Recommendation.profile_id == profile_id)
+        .where(Recommendation.profile_id == profile_id, ~metadata_only_job())
     )
     if status:
         stmt = stmt.where(Recommendation.status == status)

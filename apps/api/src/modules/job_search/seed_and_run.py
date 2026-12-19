@@ -18,7 +18,6 @@ from hiristai_database.job_models import (
     OutboxEvent,
 )
 from sqlalchemy import func, select
-
 from src.modules.job_search import run_source_discovery, verify_job_availability
 
 DEFAULT_SOURCES = [

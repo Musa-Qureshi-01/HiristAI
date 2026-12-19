@@ -6,7 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from hiristai_database.job_models import Job, JobSource, JobSourceMapping
+from hiristai_database.job_models import Job, JobSource, JobSourceMapping, metadata_only_job
 from sqlalchemy import asc, or_, select
 
 from src.modules.job_search.api.admin_routes import (
@@ -84,7 +84,7 @@ def search_jobs(
     """Search the shared PostgreSQL job catalog with deterministic filters and pagination."""
     del user
     with request.app.state.sessions.begin() as db:
-        stmt = select(Job).where(Job.status == status)
+        stmt = select(Job).where(Job.status == status, ~metadata_only_job())
         if q and q.strip():
             term = f"%{q.strip()}%"
             stmt = stmt.where(
@@ -131,7 +131,7 @@ def get_job_detail(request: Request, job_id: UUID, user: User):
     """Return full job intelligence, provenance, and explainable ghost-risk signals."""
     del user
     with request.app.state.sessions.begin() as db:
-        job = db.get(Job, job_id)
+        job = db.scalar(select(Job).where(Job.id == job_id, ~metadata_only_job()))
         if job is None:
             raise HTTPException(404, "Job not found.")
         mappings = db.scalars(

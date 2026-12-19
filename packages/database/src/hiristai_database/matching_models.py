@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from pgvector.sqlalchemy import Vector
+from pgvector.sqlalchemy import HALFVEC, Vector
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    cast,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -49,7 +50,7 @@ class CandidatePreferences(Base):
     requires_sponsorship: Mapped[bool | None] = mapped_column(Boolean)
     excluded_companies: Mapped[list] = mapped_column(JsonCol, default=list)
     mandatory_constraints: Mapped[dict] = mapped_column(JsonCol, default=dict)
-    updated_at: Mapped[datetime] = mapped_column(
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
@@ -71,8 +72,8 @@ class CandidateEvidence(Base):
     evidence_ref: Mapped[str] = mapped_column(String(255), default="resume")
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     removed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
@@ -86,9 +87,9 @@ class CandidateContextVersion(Base):
         ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
     )
     version: Mapped[int] = mapped_column(Integer)
-    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
     context_payload: Mapped[dict] = mapped_column(JsonCol)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class CandidateEmbedding(Base):
@@ -104,7 +105,7 @@ class CandidateEmbedding(Base):
     dimensions: Mapped[int] = mapped_column(Integer)
     content_hash: Mapped[str] = mapped_column(String(64))
     embedding: Mapped[list] = mapped_column(VectorCol)
-    updated_at: Mapped[datetime] = mapped_column(
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
@@ -119,9 +120,17 @@ class JobEmbedding(Base):
     dimensions: Mapped[int] = mapped_column(Integer)
     content_hash: Mapped[str] = mapped_column(String(64))
     embedding: Mapped[list] = mapped_column(VectorCol)
-    updated_at: Mapped[datetime] = mapped_column(
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+Index(
+    "ix_job_embeddings_hnsw",
+    cast(JobEmbedding.embedding, HALFVEC(3072)).label("embedding_half"),
+    postgresql_using="hnsw",
+    postgresql_ops={"embedding_half": "halfvec_cosine_ops"},
+).ddl_if(dialect="postgresql")
 
 
 class SkillTaxonomyEntry(Base):
@@ -150,7 +159,7 @@ class MatchingRun(Base):
     ai_used: Mapped[bool] = mapped_column(Boolean, default=False)
     duration_ms: Mapped[float | None] = mapped_column(Float)
     error_message: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -195,7 +204,7 @@ class MatchEvaluation(Base):
     ai_summary: Mapped[str | None] = mapped_column(Text)
     evidence_refs: Mapped[list] = mapped_column(JsonCol, default=list)
     evaluation_mode: Mapped[str] = mapped_column(String(24), default="deterministic")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Recommendation(Base):
@@ -207,9 +216,9 @@ class Recommendation(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     profile_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE")
     )
-    job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
     evaluation_id: Mapped[UUID] = mapped_column(
         ForeignKey("match_evaluations.id", ondelete="CASCADE")
     )
@@ -218,8 +227,8 @@ class Recommendation(Base):
     status: Mapped[str] = mapped_column(String(24), default="active")
     reasons: Mapped[list] = mapped_column(JsonCol, default=list)
     stale: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
@@ -231,8 +240,8 @@ class RecommendationFeedback(Base):
     profile_id: Mapped[UUID] = mapped_column(
         ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
     )
-    job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
     action: Mapped[str] = mapped_column(String(24))
     rating: Mapped[int | None] = mapped_column(Integer)
     note: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -22,10 +22,114 @@ def _ensure_api_on_path() -> None:
         sys.path.insert(0, str(api_root))
 
 
+def collect_jobspy_pilot_fixture(board, query, *, fixture_scrape):
+    """Offline smoke entrypoint. This is deliberately absent from the Celery registry."""
+    _ensure_api_on_path()
+    from src.modules.job_search.providers.jobspy_provider import fetch_pilot_fixture
+
+    return fetch_pilot_fixture(board, query, fixture_scrape=fixture_scrape)
+
+
+def run_jobspy_pilot_fixture(sessions, board, query, run_id, *, expected_version, fixture_scrape):
+    """Run a fixture against the caller's test database without registering a task."""
+    _ensure_api_on_path()
+    from src.modules.job_search.discovery.jobspy_execution import JobSpyPilotExecution
+
+    return JobSpyPilotExecution(sessions).run_fixture(
+        board, query, run_id, expected_version=expected_version, fixture_scrape=fixture_scrape
+    )
+
+
+@shared_task(name="hirest_workers.tasks.jobs.run_jobspy_board", soft_time_limit=150, time_limit=180)
+def run_jobspy_board(board: str, query: str | None = None, *, recurring: bool = False) -> dict:
+    """Collect and persist one live JobSpy board when the safe-off flag is enabled."""
+    _ensure_api_on_path()
+    from src.modules.job_search.discovery.jobspy_execution import JobSpyPilotExecution
+    from src.modules.job_search.providers.jobspy_provider import FEED_BOARDS, PILOT_BOARDS
+
+    from hirest_workers.config import WorkerConfig
+
+    cfg = WorkerConfig()
+    boards = {item.strip() for item in cfg.jobspy_boards.split(",") if item.strip()}
+    if not cfg.jobspy_enabled or board not in boards or board not in PILOT_BOARDS:
+        return {"status": "disabled", "board": board}
+    if board == "linkedin" and not cfg.jobspy_proxy:
+        return {"status": "proxy_required", "board": board}
+    feed_url = {
+        "glassdoor": cfg.jobspy_glassdoor_feed_url, "bayt": cfg.jobspy_bayt_feed_url,
+    }.get(board)
+    if board in FEED_BOARDS and not feed_url:
+        return {"status": "feed_required", "board": board}
+    engine, sessions = _get_session_factory()
+    execution = JobSpyPilotExecution(sessions)
+    try:
+        version = execution.ensure_enabled(board)
+        run_id = uuid4()
+        result = execution.run_live(
+            board, query, run_id, expected_version=version,
+            recurring=recurring,
+            config={
+                "location": "India",
+                "country_indeed": "India",
+                "hours_old": cfg.jobspy_hours_old,
+                "proxy": cfg.jobspy_proxy if board == "linkedin" else None,
+                "feed_url": feed_url,
+            },
+        )
+        return {"status": result, "board": board, "run_id": str(run_id)}
+    finally:
+        engine.dispose()
+
+
+@shared_task(name="hirest_workers.tasks.jobs.dispatch_jobspy_pilot")
+def dispatch_jobspy_pilot() -> dict:
+    """Publish independent live JobSpy collection tasks for configured boards."""
+    _ensure_api_on_path()
+    from hirest_workers.config import WorkerConfig
+
+    cfg = WorkerConfig()
+    if not cfg.jobspy_enabled:
+        return {"status": "disabled", "published": 0}
+    boards = [item.strip() for item in cfg.jobspy_boards.split(",") if item.strip()]
+    published = 0
+    for board in boards:
+        run_jobspy_board.apply_async(
+            args=(board,), kwargs={"recurring": True},
+            queue="discovery", expires=120,
+        )
+        published += 1
+    return {"status": "ok", "published": published, "boards": boards}
+
+
+@shared_task(name="hirest_workers.tasks.jobs.verify_jobspy_board", soft_time_limit=100, time_limit=110)
+def verify_jobspy_board(board: str) -> dict:
+    """Verify a small batch on one approved board."""
+    _ensure_api_on_path()
+    from src.modules.job_search.verification.jobspy_live import DISPLAY_BOARDS, verify_saved_board
+
+    from hirest_workers.config import WorkerConfig
+
+    cfg = WorkerConfig()
+    boards = {part.strip() for part in cfg.jobspy_boards.split(",")}
+    publish = {part.strip() for part in cfg.jobspy_publish_boards.split(",")}
+    if not cfg.jobspy_publication_enabled or board not in boards & publish or board not in DISPLAY_BOARDS:
+        return {"status": "disabled", "board": board}
+    engine, sessions = _get_session_factory()
+    try:
+        employer_hosts = frozenset(
+            host.strip().lower() for host in cfg.jobspy_employer_hosts.split(",") if host.strip()
+        )
+        return verify_saved_board(sessions, board, employer_hosts=employer_hosts)
+    finally:
+        engine.dispose()
+
+
 @contextmanager
 def _distributed_lock(lock_key: str, ttl_seconds: int = 300):
     """Best-effort Redis distributed lock to prevent concurrent Beat overlaps."""
-    broker_url = os.getenv("REDIS_BROKER_URL", "redis://localhost:6379/0")
+    from hirest_workers.config import WorkerConfig
+
+    broker_url = WorkerConfig().redis_broker_url
     token = str(uuid4())
     client = None
     acquired = False

@@ -92,6 +92,8 @@ def _upsert_job_from_raw(
     seniority = infer_seniority(raw.title)
     fingerprint = compute_fingerprint(raw.company_name, raw.title, country or region)
     company = _get_or_create_company(db, raw.company_name, region, cache=companies_cache)
+    if (company.career_validation or {}).get("metadata_only") is True:
+        raise ValueError("This company requires its managed metadata-only source.")
 
     mapping = (
         mappings_cache.get(raw.external_id)
@@ -353,6 +355,11 @@ def verify_job_availability(
 ) -> JobVerificationLog:
     """Verify job URL availability; never close a job on transient network/5xx errors."""
     from src.modules.job_search.verification.availability import apply_http_availability
+    company = db.get(Company, job.company_id) if job.company_id else None
+    if company and (company.career_validation or {}).get("metadata_only") is True:
+        from src.modules.job_search.verification.availability import verify_job_availability as verify_metadata_job
+
+        return verify_metadata_job(db, job, client=client)
 
     now = datetime.now(UTC)
     http_status: int | None = None

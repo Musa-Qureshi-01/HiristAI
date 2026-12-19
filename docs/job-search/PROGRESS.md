@@ -126,6 +126,51 @@ M2 authorization and outbound transport were pending at the M1 handoff. See the 
 - **Checks:** the focused Job Search/API pilot suite reported 42 passed, one Chromium test skipped and one live-network test deselected. `git diff --check` passed. The web type check and production build remain blocked by existing missing workspace dependencies (`echarts`, `@dnd-kit`, `@tanstack/react-table`, `@fullcalendar`).
 - **Operational boundary:** no database rows, source permissions, feature flags, production worker, Beat process or external career page was enabled during this change. The four pilot URLs still require operator onboarding and live validation through the company directory.
 
+## JobSpy India pilot, first offline milestone
+
+- The fixture-only worker entry point runs one of Naukri, Indeed India or LinkedIn India per call. It bounds the query and results, distinguishes provider outcomes, and keeps valid observations from partial responses. It performs no writes. Board search results cannot establish listing absence.
+- The worker package pins JobSpy 1.5.0. The shared Python image checks the public import during build, and discovery-worker startup reports an unavailable pilot dependency. Existing general and company discovery use their current entry points.
+- The new pilot path has no scheduled task, operator route or live fetch implementation. Authorization evidence remains unconfirmed for all three boards.
+- Later milestones own durable retries, observation persistence, source-version fencing, listing and Apply verification, and API and UI attribution. The first milestone adds no migration or backfill. Reverting its adapter and packaging changes leaves stored jobs intact.
+- Local validation on 2026-12-11 reported 114 passed, one skipped and two deselected across the worker and canonical Job Search suites. The deselections cover a live test and unrelated Docling parsing, which failed to import the documents package in the combined local environment. Ruff and the JobSpy public import smoke check passed. The worker image build remains unverified because the local Docker daemon was unavailable.
+
+## JobSpy India pilot, second offline milestone
+
+- Migration `0016_jobspy_offline_pilot` adds disabled board controls, run history and staged observations for Naukri, Indeed India and LinkedIn India. It creates no catalog rows and requires no backfill. Any application of the migration should use its normal deployment approval.
+- The offline worker receives a run ID and board configuration version, reserves a two-minute lease, invokes the supplied fixture outside the transaction and checks ownership again under a database write lock. Disablement increments the version and cancels the outstanding run. The offline helper has no Celery registration, Beat entry, operator route or live collector.
+- Valid partial results update the latest observation per board and external ID. Runs retain observed IDs, counts and sanitized diagnostic codes. Failed or partial attempts retry after one and two minutes when invoked by the offline caller. Three attempts exhaust the retry budget until an explicit configuration reset.
+- Roll back by disabling offline boards and retaining history. Schema downgrade is allowed only before any pilot runs or observations exist. Catalog ingestion, verification, cross-board identity and Apply selection are deferred. Live access evidence remains unconfirmed for all three boards.
+- Local worker and Job Search regression suites reported 122 passed, one skipped and two deselected (the live ATS and unrelated Docling tests). Ruff passed on the new implementation and tests, and the metadata registry passed with its existing import-style violations excluded. The migration is the Alembic head. SQLite tests exercised upgrade, empty downgrade, history protection and competing claims. PostgreSQL and deployed workers were outside this validation.
+
+## JobSpy India pilot, third offline milestone
+
+- Migration `0017_jobspy_offline_verify` adds staged opening IDs, first-class Apply paths, check history and verification revisions. It seeds one revision row and backfills no jobs. Downgrade is guarded when check history exists. Retain the schema and disable offline boards to stop new writes while preserving evidence.
+- Structured HTML fixtures verify listing identity, India geography, job-specific sign-in and employer evidence for cross-board matching. These rules have no live transport and do not establish compatibility with current board HTML.
+- Verification stores fixed outcomes, evidence hosts and employer identity. A selected path survives an inconclusive check within its 24-hour freshness window and three-attempt budget. Confirmed failures switch to a fresh verified alternative or leave Apply unavailable. Listing freshness is tracked separately.
+- The isolated fixture API returns the same detail contract used by the web Apply control. It does not write to the canonical catalog or publish outbox events. The production API, scheduler and workers do not mount or invoke the fixture verification path. Authorization remains unconfirmed for all three boards.
+- The worker and Job Search suites reported 134 passed, one skipped and two deselected (the live ATS and unrelated Docling tests). Ruff and the diff check passed. SQLite fixtures exercised both pilot migrations. Web type checking reported unrelated workspace errors and missing dependencies. The web lint configuration did not match the changed TypeScript files. No PostgreSQL migration or live provider run was performed.
+
+## JobSpy India pilot, fourth offline milestone
+
+- Evaluate authorization and readiness evidence per board and configuration version. Review readiness requires the permitted method, cadence, rate, fields, uses, operator, observation window, sampling, review date, rollback procedure, bounded transport evidence, worker package evidence, and a scheduler owner. This assessment cannot activate live collection.
+- Use `JOBSPY_TEST_PGBIN` to run the opt-in disposable PostgreSQL rehearsal. It stamps 0015 and executes the two additive pilot revisions through Alembic. Set `JOBSPY_WORKER_WHEEL` to a built worker wheel to run startup and fixture checks using a memory broker. The current three-board pilot has no live authorization evidence, live collector or release toggle.
+- PostgreSQL 18.6 passed upgrade, empty downgrade, re-upgrade, and the history guards on both pilot revisions. Each board passed a two-claim race and disablement with collection and verification in flight. Previously staged rows remained. The earlier migration chain and target database were outside this rehearsal.
+- The built worker wheel passed startup and synthetic collection for all three boards with a memory broker and the local Core dependencies. The Docker image and deployed broker were outside the check because the local Docker daemon was unavailable. The broader suite reported 138 passed, two skipped and two deselected, with the native PostgreSQL test passing in a separate run. Ruff and the diff check passed.
+
+## JobSpy India pilot, Docker worker and authorization readiness
+
+- The shared Python image includes Core's local browser and integrations packages, installs pinned uv from PyPI, and excludes nested local environments and dotenv files from the build context. The development worker reaches Redis over loopback in Redis's network namespace, as required by its endpoint validator.
+- The separate smoke Compose project uses no application environment files or production credentials. It sends synthetic messages through the existing discovery and verification routes against an isolated Redis broker. Pilot tasks and Beat entries remain absent.
+- The [authorization checklist](ACCEPTANCE_CRITERIA.md#jobspy-board-authorization-checklist) lists the evidence needed from each provider and the internal rollout owner. Naukri, Indeed India and LinkedIn India still have no confirmed release authorization.
+- The Docker image built successfully and passed its JobSpy import check. The isolated Linux Compose worker consumed synthetic messages from both queues through Redis and exited successfully. Both smoke containers were removed. The queue test also passed locally with memory and loopback Redis brokers. The regression suite reported 138 passed, three skipped and two deselected. Compose config validation, focused Ruff and the diff check passed. Deployed worker and broker behavior remain outside this rehearsal.
+
+## JobSpy India pilot, isolated staging rollback rehearsal
+
+- The packaged Linux worker consumed synthetic collection and verification messages for Naukri, Indeed India and LinkedIn India through Redis 7.4.12. The disposable PostgreSQL 18.7 instance applied the full Alembic history from an empty database.
+- Each board was disabled separately while verification was in flight and collection was queued. Old-generation work was rejected, another enabled board could continue, and three observations and three verification records survived. The rehearsal created no canonical jobs or outbox events. All three offline board controls were disabled at the end.
+- The temporary Compose containers were removed. This checkout supplied no remote staging target. Live collection remains disabled and authorization is unconfirmed for all three boards.
+- The isolated staging test passed separately. The broader regression run reported 138 passed, four skipped and two deselected. The staging test is opt-in and was skipped in that broader run. Compose config validation, focused Ruff and `git diff --check` passed.
+
 ## Updating this record
 
 For each approved packet add its date, exact approval scope, changed owners, checks run and results, evidence location, blockers and next decision. Distinguish a locally passing fixture from deployed behavior.

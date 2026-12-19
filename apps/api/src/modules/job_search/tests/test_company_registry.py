@@ -59,6 +59,7 @@ def test_company_management_reuses_operator_boundary_and_preserves_identity(regi
     token["scope"] = ["admin:jobs"]
     company = add_company(client, sectors=[" Fintech ", "Fintech", "SaaS"])
     assert company["sectors"] == ["Fintech", "SaaS"]
+    assert company["registry_domain_configured"] is True
     assert company["accepts_india_applicants"] is False
     assert client.post(COMPANIES, json={"name": " EXAMPLE "}).status_code == 409
     assert client.post(COMPANIES, json={"name": "Other", "domain": "WWW.EXAMPLE.COM."}).status_code == 409
@@ -73,7 +74,7 @@ def test_company_management_reuses_operator_boundary_and_preserves_identity(regi
 @pytest.mark.parametrize(("provider", "board", "api_host"), [
     ("greenhouse", "https://job-boards.greenhouse.io/example", "boards-api.greenhouse.io"),
     ("lever", "https://jobs.lever.co/example", "api.lever.co"),
-    ("ashby", "https://jobs.ashbyhq.com/example", "api.ashbyhq.com"),
+    ("ashby", "https://jobs.ashbyhq.com/Example.ai", "api.ashbyhq.com"),
 ])
 def test_confirmed_ats_replay_preserves_ids_and_collection_stays_off(registry, monkeypatch, provider, board, api_host):
     client, sessions, _ = registry
@@ -89,18 +90,19 @@ def test_confirmed_ats_replay_preserves_ids_and_collection_stays_off(registry, m
 
     monkeypatch.setattr(career_registry, "safe_http_get", fetch)
     path = f"{COMPANIES}/{company['id']}"
-    first = client.post(path + "/verify", json=PERMISSION).json()
+    first = client.post(path + "/verify", json={**PERMISSION, "india_technical_only": True}).json()
     second = client.post(path + "/verify", json=PERMISSION).json()
     assert first["source_id"] == second["source_id"]
     assert first["provider_type"] == provider
     assert first["configuration_version"] == second["configuration_version"] == 1
     assert second["source_eligible"] is True
     assert second["source_enabled"] is False
+    assert second["india_technical_only"] is True
     enabled = client.put(path, json={"source_enabled": True}).json()
     assert enabled["source_enabled"] is True and enabled["source_eligible"] is True
     with sessions.begin() as db:
         source = db.scalar(sa.select(JobSource))
-        assert source.config == {"company_name": "Example"}
+        assert source.config == {"company_name": "Example", "india_technical_only": True}
         assert source.permission_metadata["reference"] == PERMISSION["permission_reference"]
         for run in (ingestion.run_source_discovery, legacy_ingestion.run_source_discovery):
             assert run(db, source).error_message == "Company career collection is disabled."
@@ -111,13 +113,33 @@ def test_confirmed_ats_replay_preserves_ids_and_collection_stays_off(registry, m
     assert edited["source_eligible"] is False
 
 
+def test_pending_ashby_hint_preserves_dotted_token_without_enabling_source(registry):
+    client, sessions, _ = registry
+    company = add_company(client)
+    path = f"{COMPANIES}/{company['id']}"
+
+    assert client.put(path, json={"provider_type": "lever", "board_token_or_url": "Example.ai"}).status_code == 422
+    assert client.put(path, json={"provider_type": "ashby", "board_token_or_url": "Example..ai"}).status_code == 422
+    response = client.put(path, json={
+        "provider_type": "ashby", "board_token_or_url": "https://jobs.ashbyhq.com/Example.ai/",
+    })
+    assert response.status_code == 200
+    pending = client.get(COMPANIES).json()[0]
+    assert pending["career_validation"]["source_hint"] == {"provider": "ashby", "token": "Example.ai"}
+    assert pending["career_source_status"] == "pending_adapter"
+    assert pending["source_id"] is None and pending["source_enabled"] is False
+    with sessions() as db:
+        assert db.scalar(sa.select(sa.func.count()).select_from(JobSource)) == 0
+
+
 def test_pending_and_quarantine_never_activate(registry, monkeypatch):
     client, _, _ = registry
     company = add_company(client, careers_url="https://example.com/careers")
     path = f"{COMPANIES}/{company['id']}"
     monkeypatch.setattr(career_registry, "safe_http_get", lambda *_a, **_kw: pytest.fail("fetch lacks authorization"))
-    missing = client.post(path + "/verify", json={}).json()
+    missing = client.post(path + "/verify", json={"india_technical_only": True}).json()
     assert missing["career_validation"]["reason"] == "domain_or_permission_evidence_missing"
+    assert missing["source_id"] is None and missing["source_enabled"] is False
 
     client.put(path, json={"careers_url": "https://jobs.lever.co.lookalike.com/example"})
     bad = client.post(path + "/verify", json=PERMISSION).json()
@@ -138,6 +160,22 @@ def test_pending_and_quarantine_never_activate(registry, monkeypatch):
     monkeypatch.setattr(career_registry, "safe_http_get", blocked)
     redirected = client.post(path + "/verify", json=PERMISSION).json()
     assert redirected["career_validation"]["reason"] == "destination_policy_denied"
+
+
+def test_metadata_scope_is_saved_without_permission_or_source(registry, monkeypatch):
+    client, sessions, _ = registry
+    company = add_company(client, provider_type="lever", board_token_or_url="example")
+    path = f"{COMPANIES}/{company['id']}"
+    saved = client.put(path, json={"metadata_only": True}).json()
+    assert saved["metadata_only"] and saved["career_source_status"] == "pending_adapter"
+    assert saved["career_validation"]["source_hint"]["token"] == "example"
+
+    monkeypatch.setattr(career_registry, "safe_http_get", lambda *_a, **_kw: pytest.fail("permission missing"))
+    pending = client.post(path + "/verify", json={}).json()
+    assert pending["metadata_only"] and pending["source_id"] is None
+    assert pending["career_source_status"] == "pending_adapter" and not pending["source_enabled"]
+    with sessions() as db:
+        assert db.scalar(sa.select(JobSource)) is None
 
 
 def test_official_redirect_confirms_board_only_with_permission_and_matching_hint(registry, monkeypatch):

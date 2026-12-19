@@ -9,14 +9,15 @@ from uuid import uuid4
 
 import pytest
 from botocore.exceptions import ClientError
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
+
 from hiristai_database.config import database_url
 from hiristai_database.engine import application_engine
 from hiristai_database.migration import expected_revisions
 from hiristai_database.models import Profile, Upload
 from hiristai_database.storage import create_storage_client
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session
-from sqlalchemy.pool import NullPool
 
 
 def setting(name):

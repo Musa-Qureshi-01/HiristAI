@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 
 from celery import Celery, signals
@@ -10,7 +11,21 @@ from dotenv import load_dotenv
 
 from hirest_workers.base import HirestTask
 from hirest_workers.config import WorkerConfig, validate_resume_settings
+from hirest_workers.jobspy_health import validate_jobspy_package
 from hirest_workers.queues import CELERY_QUEUES, TASK_ROUTES, QueueName
+
+
+@signals.worker_init.connect
+def check_jobspy_worker_package(sender, **kwargs) -> None:
+    if sender.app.main != "hirest_workers":
+        return
+    if QueueName.DISCOVERY.value not in sender.app.amqp.queues.consume_from:
+        return
+    try:
+        validate_jobspy_package()
+    except RuntimeError as exc:
+        # The offline pilot has no registered tasks. Existing ATS queues can still start.
+        logging.getLogger(__name__).warning("%s", exc)
 
 
 @signals.worker_init.connect
@@ -41,6 +56,7 @@ def create_celery_app(config: WorkerConfig | None = None) -> Celery:
             "hirest_workers.tasks.resume",
             "hirest_workers.tasks.ai",
             "hirest_workers.tasks.jobs",
+            "hirest_workers.tasks.remote_feeds",
             "hirest_workers.tasks.matching",
             "hirest_workers.tasks.resumes",
             "hirest_workers.tasks.applications",
@@ -109,6 +125,31 @@ def create_celery_app(config: WorkerConfig | None = None) -> Celery:
             "schedule": 60,
             "options": {"expires": 60},
         }
+    if cfg.jobspy_enabled:
+        app.conf.beat_schedule["jobspy-pilot-dispatch"] = {
+            "task": "hirest_workers.tasks.jobs.dispatch_jobspy_pilot",
+            "schedule": crontab(minute="0,30"),
+            "options": {"expires": 120},
+        }
+    if cfg.jobspy_publication_enabled:
+        for board, minute in (("naukri", 10), ("indeed", 20), ("glassdoor", 40), ("bayt", 50)):
+            if board not in {part.strip() for part in cfg.jobspy_publish_boards.split(",")}:
+                continue
+            app.conf.beat_schedule[f"jobspy-verify-{board}"] = {
+                "task": "hirest_workers.tasks.jobs.verify_jobspy_board",
+                "schedule": crontab(minute=minute),
+                "args": (board,),
+                "options": {"expires": 120},
+            }
+    if cfg.remote_feed_collection_enabled and not cfg.remote_feed_offline_pilot_enabled:
+        for source_id, minute in (("himalayas", "5,35"), ("jobicy", "15,35,55"), ("remoteok", 25), ("weworkremotely", 35)):
+            app.conf.beat_schedule[f"remote-feed-{source_id}"] = {
+                "task": "hirest_workers.tasks.remote_feeds.collect_live",
+                "schedule": crontab(minute=minute),
+                "args": (source_id,),
+                "kwargs": {"india_targeted": source_id in {"himalayas", "jobicy"}},
+                "options": {"expires": 180},
+            }
     return app
 
 

@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from alembic import command
-from hiristai_database.migration import migration_config
+from hiristai_database.migration import expected_revisions, migration_config
 from sqlalchemy import create_engine, inspect, make_url, text
 
 
@@ -43,9 +43,8 @@ def test_packaged_history_preserves_existing_revision(database):
         command.upgrade(config, "head")
         command.check(config)
         with engine.connect() as connection:
-            assert (
-                connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0003_upload_write_claim"
+            assert set(connection.scalars(text("SELECT version_num FROM alembic_version"))) == (
+                expected_revisions()
             )
             assert (
                 connection.scalar(

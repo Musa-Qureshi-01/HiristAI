@@ -1,0 +1,42 @@
+# Apply over docker-compose.jobspy-smoke.yml in a dedicated test project.
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    network_mode: service:redis
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      POSTGRES_DB: jobspy_staging_rehearsal
+      POSTGRES_USER: rehearsal
+      POSTGRES_PASSWORD: disposable-fixture-password
+      PGDATA: /var/lib/postgresql/rehearsal
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    tmpfs: ["/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rehearsal", "-d", "jobspy_staging_rehearsal"]
+      interval: 1s
+      timeout: 2s
+      retries: 25
+  worker:
+    image: hiristai-jobspy-smoke-worker:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      JOBSPY_STAGING_REHEARSAL: "1"
+      PYTHONPATH: /workspace/apps/api
+    volumes:
+      - type: bind
+        source: ../apps/api/src/modules/job_search/tests/test_jobspy_staging_queue.py
+        target: /workspace/apps/api/src/modules/job_search/tests/test_jobspy_staging_queue.py
+        read_only: true
+    command:
+      - python
+      - -m
+      - pytest
+      - -q
+      - -p
+      - no:cacheprovider
+      - --import-mode=importlib
+      - /workspace/apps/api/src/modules/job_search/tests/test_jobspy_staging_queue.py

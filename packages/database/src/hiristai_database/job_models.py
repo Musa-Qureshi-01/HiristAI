@@ -18,6 +18,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    select,
     text,
     true,
 )
@@ -31,11 +32,14 @@ JsonCol = JSON().with_variant(JSONB(), "postgresql")
 
 class Company(Base):
     __tablename__ = "companies"
-    __table_args__ = (Index("uq_companies_registry_domain_key", "registry_domain_key", unique=True),)
+    __table_args__ = (
+        Index("ix_companies_normalized_name", "normalized_name"),
+        Index("uq_companies_registry_domain_key", "registry_domain_key", unique=True),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(255))
-    normalized_name: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    normalized_name: Mapped[str] = mapped_column(String(255), unique=True)
     domain: Mapped[str | None] = mapped_column(String(255))
     careers_url: Mapped[str | None] = mapped_column(String(1024))
     region: Mapped[str | None] = mapped_column(String(64))
@@ -47,8 +51,8 @@ class Company(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     registry_domain_key: Mapped[str | None] = mapped_column(String(255))
     career_validation: Mapped[dict | None] = mapped_column(JsonCol)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
@@ -89,7 +93,7 @@ class JobSource(Base):
     circuit_open_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Job(Base):
@@ -123,8 +127,8 @@ class Job(Base):
     fingerprint: Mapped[str] = mapped_column(String(64), index=True)
 
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     status: Mapped[str] = mapped_column(String(24), default="active", server_default="active")
     verification_status: Mapped[str] = mapped_column(
@@ -146,6 +150,14 @@ class Job(Base):
     embedding: Mapped[list | None] = mapped_column(JsonCol)
 
 
+def metadata_only_job():
+    """Identify listings whose company only permits job metadata to be used."""
+    return select(Company.id).where(
+        Company.id == Job.company_id,
+        Company.career_validation["metadata_only"].as_boolean().is_(True),
+    ).correlate(Job).exists()
+
+
 class JobSourceMapping(Base):
     __tablename__ = "job_source_mappings"
     __table_args__ = (
@@ -160,8 +172,8 @@ class JobSourceMapping(Base):
     external_id: Mapped[str] = mapped_column(String(255))
     source_url: Mapped[str] = mapped_column(String(1024))
     raw_hash: Mapped[str] = mapped_column(String(64))
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
     presence_active: Mapped[bool] = mapped_column(Boolean, server_default=true())
     consecutive_absences: Mapped[int] = mapped_column(Integer, server_default="0")
     last_absence_run_id: Mapped[UUID | None]
@@ -176,7 +188,7 @@ class DiscoveryRun(Base):
         ForeignKey("job_sources.id", ondelete="CASCADE"), index=True
     )
     status: Mapped[str] = mapped_column(String(24), default="running")
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     jobs_fetched: Mapped[int] = mapped_column(Integer, default=0)
     jobs_created: Mapped[int] = mapped_column(Integer, default=0)
@@ -206,7 +218,7 @@ class JobVerificationLog(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
-    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
     http_status: Mapped[int | None] = mapped_column(Integer)
     outcome: Mapped[str] = mapped_column(String(32))
     detail: Mapped[str | None] = mapped_column(Text)
@@ -226,13 +238,13 @@ class OutboxEvent(Base):
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
     status: Mapped[str] = mapped_column(String(24), default="pending", server_default="pending")
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    next_attempt_at: Mapped[datetime] = mapped_column(
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
     claim_token: Mapped[UUID | None]
     claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

@@ -2,11 +2,12 @@
 
 import re
 from time import monotonic
+from urllib.parse import urlsplit
 
 import httpx
 
 from ..security import safe_http_get
-from .contracts import ProviderFetchResult
+from .contracts import ProviderFetchResult, RawJobPosting
 
 PAGE_SIZE = 100
 MAX_PAGES = 10
@@ -15,6 +16,68 @@ ENDPOINTS = {
     "lever": ("api.lever.co", "/v0/postings/{}?mode=json"),
     "ashby": ("api.ashbyhq.com", "/posting-api/job-board/{}?includeCompensation=true"),
 }
+_BOARD_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
+_ASHBY_BOARD_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*")
+_LEVER_POSTING_ID = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+APPLY_HOSTS = {
+    "greenhouse": frozenset({"job-boards.greenhouse.io", "boards.greenhouse.io"}),
+    "lever": frozenset({"jobs.lever.co"}),
+}
+
+
+def valid_board_token(provider: str, token: str) -> bool:
+    if provider == "ashby":
+        return len(token) <= 100 and bool(_ASHBY_BOARD_TOKEN.fullmatch(token))
+    return bool(_BOARD_TOKEN.fullmatch(token))
+
+
+def official_apply_url(provider: str, token: str, external_id: str) -> str | None:
+    if not valid_board_token(provider, token):
+        return None
+    if provider == "greenhouse" and re.fullmatch(r"[0-9]{1,32}", external_id):
+        return f"https://job-boards.greenhouse.io/{token}/jobs/{external_id}"
+    if provider == "lever" and _LEVER_POSTING_ID.fullmatch(external_id):
+        return f"https://jobs.lever.co/{token}/{external_id}/apply"
+    return None
+
+
+def apply_url_matches(expected: str, target: str, hosts: frozenset[str]) -> bool:
+    try:
+        parsed = urlsplit(target)
+        return (
+            parsed.scheme == "https" and parsed.hostname in hosts
+            and parsed.port in (None, 443) and parsed.username is None
+            and parsed.path.rstrip("/") == urlsplit(expected).path
+        )
+    except ValueError:
+        return False
+
+
+def _metadata_posting(provider, token, external_id, item, name):
+    apply_url = official_apply_url(provider, token, external_id)
+    if not apply_url:
+        raise ValueError("Invalid posting identity.")
+    if provider == "greenhouse":
+        title = item.get("title")
+        location = (item.get("location") or {}).get("name")
+    else:
+        target = item.get("applyUrl")
+        if not isinstance(target, str) or not apply_url_matches(apply_url, target, APPLY_HOSTS[provider]):
+            raise ValueError("Missing official application path.")
+        title = item.get("text")
+        categories = item.get("categories") or {}
+        locations = categories.get("allLocations")
+        values = [categories.get("location"), *(locations if isinstance(locations, list) else [])]
+        location = " / ".join(dict.fromkeys(value.strip() for value in values if isinstance(value, str) and value.strip()))
+        if not location or location.casefold() == "remote":
+            if item.get("country") == "IN":
+                location = "Remote, India" if location else "India"
+    return RawJobPosting(
+        external_id=external_id, company_name=name,
+        title=title.strip() if isinstance(title, str) else "",
+        location_raw=location.strip() if isinstance(location, str) else None,
+        source_url=apply_url, apply_url=apply_url,
+    )
 
 
 def _more_pages(payload, metadata, response):
@@ -27,11 +90,19 @@ def _more_pages(payload, metadata, response):
 
 def fetch_ats_snapshot(provider, token, parse_posting, config, client=None):
     result = ProviderFetchResult(provider_type=provider, observed_ids=set())
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", token):
+    if not valid_board_token(provider, token):
         result.completeness = "failed"
         result.warnings.append("Invalid validated board token.")
         return result
     host, endpoint = ENDPOINTS[provider]
+    metadata_only = (config or {}).get("metadata_only") is True
+    if metadata_only:
+        if provider not in APPLY_HOSTS:
+            result.completeness = "failed"
+            result.warnings.append("Unsupported source for metadata-only collection.")
+            return result
+        if provider == "greenhouse":
+            endpoint = "/v1/boards/{}/jobs"
     url = f"https://{host}{endpoint.format(token)}"
     name = (config or {}).get("company_name") or token.replace("-", " ").title()
     deadline = monotonic() + 45
@@ -75,7 +146,8 @@ def fetch_ats_snapshot(provider, token, parse_posting, config, client=None):
                 continue
             result.observed_ids.add(external_id)
             try:
-                job = parse_posting(item, name)
+                job = (_metadata_posting(provider, token, external_id, item, name) if metadata_only
+                       else parse_posting(item, name))
                 if not job.title or not job.source_url:
                     raise ValueError("Missing posting title or URL.")
                 job.external_id = external_id

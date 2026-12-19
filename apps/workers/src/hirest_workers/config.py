@@ -38,9 +38,9 @@ class WorkerConfig(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    redis_broker_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_BROKER_URL")
+    redis_broker_url: str = Field(default="redis://127.0.0.1:6379/0", alias="REDIS_BROKER_URL")
     redis_result_backend: str = Field(
-        default="redis://localhost:6379/1", alias="REDIS_RESULT_BACKEND"
+        default="redis://127.0.0.1:6379/1", alias="REDIS_RESULT_BACKEND"
     )
 
     task_soft_time_limit: int = Field(default=120, ge=10, alias="CELERY_TASK_SOFT_TIME_LIMIT")
@@ -48,6 +48,18 @@ class WorkerConfig(BaseSettings):
     worker_concurrency: int = Field(default=4, ge=1, alias="CELERY_WORKER_CONCURRENCY")
     company_dispatch_enabled: bool = Field(default=False, alias="JOB_SEARCH_COMPANY_DISPATCH_ENABLED")
     company_collection_enabled: bool = Field(default=False, alias="JOB_SEARCH_COMPANY_COLLECTION_ENABLED")
+    remote_feed_offline_pilot_enabled: bool = Field(default=False, alias="REMOTE_FEED_OFFLINE_PILOT_ENABLED")
+    remote_feed_collection_enabled: bool = Field(default=False, alias="REMOTE_FEED_COLLECTION_ENABLED")
+    remote_feed_publication_enabled: bool = Field(default=False, alias="REMOTE_FEED_PUBLICATION_ENABLED")
+    jobspy_enabled: bool = Field(default=False, alias="JOBSPY_ENABLED")
+    jobspy_publication_enabled: bool = Field(default=False, alias="JOBSPY_PUBLICATION_ENABLED")
+    jobspy_proxy: str | None = Field(default=None, alias="JOBSPY_PROXY")
+    jobspy_boards: str = Field(default="naukri,indeed,linkedin", alias="JOBSPY_BOARDS")
+    jobspy_publish_boards: str = Field(default="naukri,indeed", alias="JOBSPY_PUBLISH_BOARDS")
+    jobspy_employer_hosts: str = Field(default="", alias="JOBSPY_EMPLOYER_HOSTS")
+    jobspy_glassdoor_feed_url: str | None = Field(default=None, alias="JOBSPY_GLASSDOOR_FEED_URL", repr=False)
+    jobspy_bayt_feed_url: str | None = Field(default=None, alias="JOBSPY_BAYT_FEED_URL", repr=False)
+    jobspy_hours_old: int = Field(default=72, ge=1, le=720, alias="JOBSPY_HOURS_OLD")
 
     @field_validator("redis_broker_url", "redis_result_backend")
     @classmethod
@@ -63,7 +75,7 @@ class WorkerConfig(BaseSettings):
             raise ValueError("Set a valid Redis endpoint.")
         local = host in {"localhost", "127.0.0.1", "::1"}
         if endpoint.scheme == "redis" and local:
-            return value
+            return value.replace("localhost", "127.0.0.1", 1) if host == "localhost" else value
         if endpoint.scheme != "rediss" or (not local and not endpoint.password):
             raise ValueError("Shared Redis requires a rediss URL with a password.")
         options = parse_qs(endpoint.query, keep_blank_values=True)
@@ -71,4 +83,17 @@ class WorkerConfig(BaseSettings):
             "ssl_check_hostname", ["true"]
         ) != ["true"]:
             raise ValueError("Redis TLS requires certificate and hostname verification.")
+        return value
+
+    @field_validator("jobspy_proxy")
+    @classmethod
+    def validate_jobspy_proxy(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        try:
+            endpoint = urlsplit(value)
+        except ValueError:
+            raise ValueError("Set a valid JobSpy proxy URL.") from None
+        if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
+            raise ValueError("Set a valid JobSpy proxy URL.")
         return value

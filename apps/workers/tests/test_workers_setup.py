@@ -85,12 +85,40 @@ def test_company_dispatch_defaults_off_and_preserves_existing_schedules() -> Non
         assert enabled.conf.task_routes[f"hirest_workers.tasks.jobs.{task}"]["queue"] == "discovery"
 
 
+def test_jobspy_live_schedule_is_feature_gated_and_routed_to_discovery() -> None:
+    disabled = create_celery_app(WorkerConfig(JOBSPY_ENABLED=False))
+    enabled = create_celery_app(WorkerConfig(JOBSPY_ENABLED=True))
+    assert "jobspy-pilot-dispatch" not in disabled.conf.beat_schedule
+    assert enabled.conf.beat_schedule["jobspy-pilot-dispatch"]["schedule"].minute == {0, 30}
+    for task in ("run_jobspy_board", "dispatch_jobspy_pilot"):
+        assert enabled.conf.task_routes[f"hirest_workers.tasks.jobs.{task}"]["queue"] == "discovery"
+
+
 def test_redis_accepts_loopback_or_authenticated_tls() -> None:
     local = "redis://127.0.0.1:6379/0"
     remote = "rediss://:test-password@redis.internal:6379/1?ssl_cert_reqs=required"
     config = WorkerConfig(REDIS_BROKER_URL=local, REDIS_RESULT_BACKEND=remote)
     assert config.redis_broker_url == local
     assert config.redis_result_backend == remote
+
+
+def test_redis_normalizes_localhost_to_ipv4() -> None:
+    config = WorkerConfig(
+        REDIS_BROKER_URL="redis://localhost:6379/0",
+        REDIS_RESULT_BACKEND="redis://localhost:6379/1",
+    )
+    assert config.redis_broker_url == "redis://127.0.0.1:6379/0"
+    assert config.redis_result_backend == "redis://127.0.0.1:6379/1"
+
+
+def test_jobspy_configuration_validates_proxy_and_defaults_safe_off() -> None:
+    config = WorkerConfig(JOBSPY_PROXY="https://proxy.example:8443")
+    assert config.jobspy_enabled is False
+    assert config.jobspy_proxy == "https://proxy.example:8443"
+    assert config.jobspy_boards == "naukri,indeed,linkedin"
+
+    with pytest.raises(ValidationError):
+        WorkerConfig(JOBSPY_PROXY="ftp://proxy.example:21")
 
 
 @pytest.mark.parametrize(

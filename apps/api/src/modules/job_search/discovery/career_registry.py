@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 import httpx
 from pydantic import ValidationError
 
+from ..providers.ats_snapshots import valid_board_token
 from ..providers.generic_browser import browser_enabled
 from ..providers.generic_config import GENERIC_PROVIDER, GenericConfig
 from ..security import UnsafeUrlError, safe_http_get
@@ -24,7 +25,6 @@ ATS_API = {
     "lever": ("api.lever.co", "/v0/postings/{}?mode=json", None),
     "ashby": ("api.ashbyhq.com", "/posting-api/job-board/{}", "jobs"),
 }
-_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}\Z")
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 
@@ -68,11 +68,7 @@ def ats_board(url: str) -> tuple[str, str] | None:
         token = path[0]
     else:
         return None
-    return (provider, token) if valid_board_token(token) else None
-
-
-def valid_board_token(token: str) -> bool:
-    return bool(_SLUG.fullmatch(token))
+    return (provider, token) if valid_board_token(provider, token) else None
 
 
 class CareerLinks(HTMLParser):
@@ -175,8 +171,13 @@ def eligible_company_source(company, source, *, retry=False) -> bool:
     """Registry eligibility for M4. This predicate grants no execution permission."""
     evidence = source.official_domain_evidence or {}
     permission = source.permission_metadata or {}
+    metadata_only = (company.career_validation or {}).get("metadata_only") is True
+    config = source.config or {}
+    if metadata_only != (config.get("metadata_only") is True) or (
+        metadata_only and (source.provider_type not in {"greenhouse", "lever"} or config.get("india_technical_only") is not True)
+    ):
+        return False
     if source.provider_type == GENERIC_PROVIDER:
-        config = source.config or {}
         try:
             extraction = GenericConfig.model_validate(config.get("extraction"))
         except ValidationError:
@@ -193,7 +194,7 @@ def eligible_company_source(company, source, *, retry=False) -> bool:
         )
     else:
         source_supported = (
-            source.provider_type in ATS_API and valid_board_token(source.board_token_or_url)
+            source.provider_type in ATS_API and valid_board_token(source.provider_type, source.board_token_or_url)
             and bool(permission.get("ats_api_allowed"))
         )
     return (

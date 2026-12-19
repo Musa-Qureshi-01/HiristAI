@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from hiristai_database.job_models import Company, JobSource
+from hiristai_database.job_models import Company, Job, JobSource
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -16,10 +16,10 @@ from ..discovery.career_registry import (
     eligible_company_source,
     https_host,
     normalize_domain,
-    valid_board_token,
     validate_career_source,
 )
 from ..discovery.normalization import normalize_text_key
+from ..providers.ats_snapshots import valid_board_token
 from ..providers.generic_config import GENERIC_PROVIDER, GenericConfig
 from ..providers.registry import get_company_provider
 from .admin_routes import Admin, OperatorAuditRoute
@@ -46,6 +46,7 @@ def _view(company, source=None):
     return CompanyView(
         id=company.id, name=company.name, normalized_name=company.normalized_name,
         domain=company.domain, careers_url=company.careers_url, region=company.region,
+        registry_domain_configured=bool(company.registry_domain_key),
         sectors=company.sectors, accepts_india_applicants=company.accepts_india_applicants,
         relocation_available=company.relocation_available, enabled=company.enabled, notes=company.notes,
         career_source_status=company.career_source_status, career_validation=company.career_validation,
@@ -55,6 +56,8 @@ def _view(company, source=None):
         source_enabled=source.enabled if source else False,
         configuration_version=source.configuration_version if source else None,
         source_eligible=eligible_company_source(company, source) if source else False,
+        india_technical_only=bool(source and (source.config or {}).get("india_technical_only") is True),
+        metadata_only=(company.career_validation or {}).get("metadata_only") is True,
     )
 
 
@@ -88,7 +91,7 @@ def _board_hint(payload, source, previous):
     parsed = ats_board(token)
     if parsed and parsed[0] == provider:
         token = parsed[1]
-    if not provider or not valid_board_token(token):
+    if not provider or not valid_board_token(provider, token):
         raise HTTPException(422, "Supply a supported ATS provider and its board token or URL.")
     if not previous and source and (source.provider_type, source.board_token_or_url) == (provider, token):
         return None
@@ -110,7 +113,7 @@ def list_companies(request: Request, admin: Admin, q: str = Query("", max_length
 
 def _save(request, payload, company_id=None):
     changes = payload.model_dump(exclude_unset=True, exclude={
-        "provider_type", "board_token_or_url", "source_enabled", "clear_source",
+        "provider_type", "board_token_or_url", "source_enabled", "clear_source", "metadata_only",
     })
     if "name" in changes or company_id is None:
         name = (payload.name or "").strip()
@@ -145,13 +148,21 @@ def _save(request, payload, company_id=None):
             tracked = ("domain", "careers_url", "name", "region")
             previous_hint = (company.career_validation or {}).get("source_hint")
             hint = _board_hint(payload, source, previous_hint)
+            previous_metadata_only = (company.career_validation or {}).get("metadata_only") is True
+            metadata_only = previous_metadata_only if payload.metadata_only is None else payload.metadata_only
+            if metadata_only != previous_metadata_only and (
+                source is not None or (company_id and db.scalar(select(Job.id).where(Job.company_id == company_id).limit(1)))
+            ):
+                raise HTTPException(409, "Listing scope must be set before verifying a source or collecting jobs.")
             if (
                 any(field in changes and getattr(company, field) != changes[field] for field in tracked)
-                or payload.clear_source or hint != previous_hint
+                or payload.clear_source or hint != previous_hint or metadata_only != previous_metadata_only
             ):
                 _invalidate(company, source, "company_configuration_changed")
                 if hint:
                     company.career_validation = {**company.career_validation, "source_hint": hint}
+                if metadata_only:
+                    company.career_validation = {**company.career_validation, "metadata_only": True}
             for field, value in changes.items():
                 setattr(company, field, value)
             if source and not company.enabled:
@@ -243,6 +254,7 @@ def verify_company(request: Request, company_id: UUID, payload: CompanyVerificat
         snapshot = _snapshot(company)
         domain, url = company.registry_domain_key, company.careers_url
         hint = (company.career_validation or {}).get("source_hint")
+        metadata_only = (company.career_validation or {}).get("metadata_only") is True
     domain_reference = (payload.official_domain_reference or "").strip()
     permission_reference = (payload.permission_reference or "").strip()
     generic_config = None
@@ -254,7 +266,9 @@ def verify_company(request: Request, company_id: UUID, payload: CompanyVerificat
         result = validate_career_source(domain, url, ats_allowed=payload.ats_api_allowed)
         if hint and result.board and result.board != (hint["provider"], hint["token"]):
             result = CareerValidation("quarantined", "ats_board_hint_mismatch", result.url)
-        if result.reason == "generic_extraction_required" and payload.generic_extraction is not None and not hint:
+        if metadata_only and result.board and result.board[0] not in {"greenhouse", "lever"}:
+            result = CareerValidation("pending", "metadata_only_provider_unsupported", result.url)
+        if not metadata_only and result.reason == "generic_extraction_required" and payload.generic_extraction is not None and not hint:
             result, generic_config = _verify_generic(result, payload.generic_extraction, snapshot[4])
 
     try:
@@ -285,6 +299,8 @@ def verify_company(request: Request, company_id: UUID, payload: CompanyVerificat
             }
             if hint:
                 company.career_validation["source_hint"] = hint
+            if metadata_only:
+                company.career_validation["metadata_only"] = True
             company.career_source_status = {"validated": "ready", "pending": "pending_adapter"}.get(result.state, result.state)
             request.state.job_search_outcome = result.reason
             if result.board:
@@ -293,6 +309,14 @@ def verify_company(request: Request, company_id: UUID, payload: CompanyVerificat
                                        source_kind="company_career", configuration_version=0)
                     db.add(source)
                 config = generic_config or {"company_name": company.name}
+                if result.board[0] != GENERIC_PROVIDER:
+                    india_technical_only = payload.india_technical_only
+                    if india_technical_only is None:
+                        india_technical_only = (source.config or {}).get("india_technical_only") is True
+                    if india_technical_only or metadata_only:
+                        config["india_technical_only"] = True
+                    if metadata_only:
+                        config["metadata_only"] = True
                 changed = (
                     source.validation_state != "validated"
                     or (source.provider_type, source.board_token_or_url) != result.board

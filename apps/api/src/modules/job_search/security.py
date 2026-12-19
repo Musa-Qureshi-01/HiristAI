@@ -62,6 +62,7 @@ def _remaining(deadline: float) -> float:
 
 def _validated_destination(
     url: str, deadline: float, allowed_hosts: frozenset[str] | None = None,
+    *, offline_fixture: bool = False,
 ) -> tuple[httpx.URL, tuple[str, ...]]:
     if any(ord(char) < 32 or ord(char) == 127 for char in url):
         raise UnsafeUrlError("Invalid characters in destination URL.")
@@ -84,6 +85,10 @@ def _validated_destination(
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
+        if offline_fixture:
+            # Only safe_http_get_fixture supplies this flag, with a locally
+            # constructed MockTransport. No DNS lookup or socket is possible.
+            return parsed, ("93.184.216.34",)
         if not _DNS_SLOTS.acquire(blocking=False):
             raise UnsafeUrlError("Destination resolver is at capacity.")
         try:
@@ -170,11 +175,11 @@ async def _read_body(response: httpx.Response, max_bytes: int, deadline: float) 
 async def _fetch(
     url: str, deadline: float, max_bytes: int, client: httpx.Client | None,
     allowed_hosts: frozenset[str] | None,
-    before_request=None,
+    before_request=None, *, offline_fixture: bool = False,
 ):
     async with asyncio.timeout(_remaining(deadline)):
         for _ in range(MAX_REDIRECTS + 1):
-            logical, addresses = _validated_destination(url, deadline, allowed_hosts)
+            logical, addresses = _validated_destination(url, deadline, allowed_hosts, offline_fixture=offline_fixture)
             for index, address in enumerate(addresses):
                 try:
                     if before_request is not None:
@@ -218,6 +223,26 @@ def safe_http_get(
         raise UnsafeUrlError("Job Search fetch concurrency limit reached.")
     try:
         return asyncio.run(_fetch(url, monotonic() + timeout, max_bytes, client, allowed_hosts, before_request))
+    finally:
+        _FETCH_SLOTS.release()
+
+
+def safe_http_get_fixture(
+    url: str, *, fixture_transport: httpx.MockTransport, allowed_hosts: frozenset[str],
+    timeout: float = DEFAULT_TIMEOUT_SECONDS, max_bytes: int = MAX_RESPONSE_BYTES,
+) -> httpx.Response:
+    """Exercise bounded redirect/body validation without DNS or network access."""
+    if not isinstance(fixture_transport, httpx.MockTransport) or not allowed_hosts:
+        raise TypeError("An explicit offline fixture transport and host allowlist are required.")
+    if not 0 < timeout <= DEFAULT_TIMEOUT_SECONDS or not 0 < max_bytes <= MAX_RESPONSE_BYTES:
+        raise ValueError("Invalid Job Search fetch limits.")
+    if not _FETCH_SLOTS.acquire(blocking=False):
+        raise UnsafeUrlError("Job Search fetch concurrency limit reached.")
+    try:
+        with httpx.Client(transport=fixture_transport, trust_env=False) as client:
+            return asyncio.run(_fetch(
+                url, monotonic() + timeout, max_bytes, client, allowed_hosts, offline_fixture=True,
+            ))
     finally:
         _FETCH_SLOTS.release()
 

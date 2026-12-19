@@ -200,7 +200,7 @@ class FollowupSchedule(Base):
         ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
     )
     tracking_id: Mapped[UUID] = mapped_column(
-        ForeignKey("application_tracking_records.id", ondelete="CASCADE"), index=True
+        ForeignKey("application_tracking_records.id", ondelete="CASCADE")
     )
     status: Mapped[str] = mapped_column(
         String(24), default="upcoming"

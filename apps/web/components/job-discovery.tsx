@@ -13,6 +13,7 @@ import {
   type JobDetail,
   type JobSearchResponse,
   type JobSummary,
+  type MetadataJob,
 } from "@/lib/jobs";
 import { applicationsListUrl } from "@/features/applications/api/client";
 
@@ -26,6 +27,46 @@ const REGIONS = [
   { value: "apac", label: "Asia-Pacific" },
 ];
 
+const BOARD_LABELS = {
+  linkedin: "LinkedIn India",
+  naukri: "Naukri",
+  indeed: "Indeed India",
+  glassdoor: "Glassdoor India",
+  bayt: "Bayt India",
+};
+
+function BoardBadges({ job }: { job: JobSummary }) {
+  if (job.source_remote) return <Badge variant="outline">{job.source_attribution}</Badge>;
+  if (!job.source_board) return null;
+  return (
+    <>
+      <Badge variant="outline">{BOARD_LABELS[job.source_board]}</Badge>
+      <Badge variant="outline">
+        {job.degree_requirement === "btech_or_equivalent_listed"
+          ? "BTech or equivalent listed"
+          : "Degree requirement unknown"}
+      </Badge>
+    </>
+  );
+}
+
+function MetadataJobCard({ job }: { job: MetadataJob }) {
+  return (
+    <Card className="flex flex-wrap items-start justify-between gap-4 p-4">
+      <div>
+        <h2 className="font-semibold">{job.title}</h2>
+        <p className="text-sm text-muted-foreground">
+          {job.company_name}{job.location_raw && ` • ${job.location_raw}`}
+        </p>
+      </div>
+      <a href={job.apply_url} target="_blank" rel="noopener noreferrer"
+        className="text-sm font-medium text-primary underline">
+        Apply
+      </a>
+    </Card>
+  );
+}
+
 export function JobDiscovery({
   initial,
   jobs,
@@ -34,7 +75,7 @@ export function JobDiscovery({
   empty,
 }: {
   initial?: JobSearchResponse;
-  jobs?: JobSummary[];
+  jobs?: JobSearchResponse["items"];
   panel?: ReactNode;
   total?: number;
   empty?: ReactNode;
@@ -47,12 +88,13 @@ export function JobDiscovery({
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState("");
   const [remoteType, setRemoteType] = useState("");
+  const [source, setSource] = useState<"catalog" | "jobspy" | "remote_feeds">("catalog");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<JobDetail | null>(null);
+  const [selected, setSelected] = useState<JobDetail | MetadataJob | null>(null);
   const [applicationBusy, setApplicationBusy] = useState(false);
 
-  async function runSearch(page = 1) {
+  async function runSearch(page = 1, nextSource = source) {
     setLoading(true);
     setError(null);
     try {
@@ -62,12 +104,15 @@ export function JobDiscovery({
           q: query.trim() || undefined,
           region: region || undefined,
           remote_type: remoteType || undefined,
+          source: nextSource !== "catalog" ? nextSource : undefined,
           page,
         }),
         { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
       );
       if (!res.ok) throw new Error("Search failed.");
       setData(await res.json());
+      setSource(nextSource);
+      setSelected(null);
     } catch {
       setError("Could not load jobs right now. Please try again.");
     } finally {
@@ -115,6 +160,23 @@ export function JobDiscovery({
   return (
     <div className="space-y-6">
       {panel}
+      <div role="group" aria-label="Listing source" className="flex flex-wrap gap-2">
+        <Button type="button" variant={source === "catalog" ? "primary" : "outline"}
+          aria-pressed={source === "catalog"}
+          disabled={loading} onClick={() => void runSearch(1, "catalog")}>
+          Employer career sites
+        </Button>
+        <Button type="button" variant={source === "jobspy" ? "primary" : "outline"}
+          aria-pressed={source === "jobspy"}
+          disabled={loading} onClick={() => void runSearch(1, "jobspy")}>
+          Job boards
+        </Button>
+        <Button type="button" variant={source === "remote_feeds" ? "primary" : "outline"}
+          aria-pressed={source === "remote_feeds"}
+          disabled={loading} onClick={() => void runSearch(1, "remote_feeds")}>
+          Remote job feeds
+        </Button>
+      </div>
       <form
         className="grid gap-3 sm:grid-cols-4"
         onSubmit={(e) => {
@@ -151,7 +213,7 @@ export function JobDiscovery({
         </Select>
         <div className="sm:col-span-4 flex items-center justify-between">
           <span className="text-sm text-muted-foreground">
-            {data.total} verified {data.total === 1 ? "opening" : "openings"}
+            {data.total} {source === "catalog" ? "verified " : ""}{data.total === 1 ? "opening" : "openings"}
           </span>
           <Button type="submit" disabled={loading}>
             {loading ? "Searching..." : "Search jobs"}
@@ -166,12 +228,14 @@ export function JobDiscovery({
       )}
 
       <div className="space-y-3">
-        {data.items.length === 0 ? empty ?? (
+        {data.items.length === 0 ? (source === "catalog" ? empty : null) ?? (
           <p className="rounded-lg border border-border p-6 text-center text-sm text-muted-foreground">
-            No matching jobs found. Adjust your filters or run discovery sources.
+            {source === "jobspy"
+              ? "No job board listings match these filters."
+              : "No matching jobs found. Adjust your filters or run discovery sources."}
           </p>
         ) : (
-          data.items.map((job) => (
+          data.items.map((job) => "metadata_only" in job ? <MetadataJobCard key={job.id} job={job} /> : (
             <Card
               key={job.id}
               className="p-4 transition hover:border-border-strong"
@@ -185,14 +249,31 @@ export function JobDiscovery({
                     {job.remote_type !== "unknown" ? ` • ${job.remote_type}` : ""}
                   </p>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => void openDetail(job.id)}>
-                  Inspect
-                </Button>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {job.source_remote && job.external_apply_url && (
+                    <a href={job.external_apply_url} target="_blank" rel="noopener noreferrer"
+                      className="text-sm font-medium text-primary underline">
+                      {job.external_apply_url === job.canonical_url
+                        ? `Apply on ${job.source_attribution} (unverified)` : "Apply (unverified link)"}
+                    </a>
+                  )}
+                  {(job.source_board || job.source_remote) && job.canonical_url &&
+                    job.external_apply_url !== job.canonical_url && (
+                    <a href={job.canonical_url} target="_blank" rel="noopener noreferrer"
+                      className="text-sm font-medium text-primary underline">
+                      {job.source_remote ? `Open on ${job.source_attribution}` : "Open original posting"}
+                    </a>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => void openDetail(job.id)}>
+                    Inspect
+                  </Button>
+                </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 <Badge variant={job.verification_status === "verified" ? "success" : "default"}>
                   {job.verification_status}
                 </Badge>
+                <BoardBadges job={job} />
                 {job.ghost_risk_score > 0 && (
                   <Badge variant="warning">
                     Stale/risk signal: {Math.round(job.ghost_risk_score * 100)}%
@@ -208,8 +289,21 @@ export function JobDiscovery({
           ))
         )}
       </div>
+      {(data.page > 1 || data.total > data.page * data.page_size) && (
+        <nav aria-label="Job result pages" className="flex justify-between gap-2">
+          <Button type="button" size="sm" variant="outline"
+            disabled={loading || data.page <= 1} onClick={() => void runSearch(data.page - 1)}>
+            Previous
+          </Button>
+          <Button type="button" size="sm" variant="outline"
+            disabled={loading || data.total <= data.page * data.page_size}
+            onClick={() => void runSearch(data.page + 1)}>
+            Next
+          </Button>
+        </nav>
+      )}
 
-      {selected && (
+      {selected && ("metadata_only" in selected ? <MetadataJobCard job={selected} /> : (
         <section className="rounded-lg border border-border bg-card p-5 space-y-4">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -222,6 +316,14 @@ export function JobDiscovery({
               Close
             </Button>
           </div>
+          {selected.source_board && (
+            <div className="flex flex-wrap gap-2">
+              <BoardBadges job={selected} />
+              {selected.verification_status === "unverified" && (
+                <Badge variant="outline">Unverified listing</Badge>
+              )}
+            </div>
+          )}
           {selected.ghost_risk_signals.length > 0 && (
             <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1">
               <p className="font-medium">Explainable risk signals (advisory only):</p>
@@ -234,28 +336,50 @@ export function JobDiscovery({
             {selected.description_text}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border text-xs text-muted-foreground">
-            <span>Sources tracked: {selected.provenance.length}</span>
+            {!selected.application_path_managed && (
+              <span>Sources tracked: {selected.provenance.length}</span>
+            )}
             <div className="flex flex-wrap items-center gap-3">
-              <button
+              {selected.source_remote && selected.external_apply_url && (
+                <a href={selected.external_apply_url} target="_blank" rel="noopener noreferrer"
+                  className="font-medium text-primary underline">Apply (unverified link)</a>
+              )}
+              {!selected.application_path_managed && <button
                 type="button"
                 onClick={() => void prepareApplication()}
                 disabled={applicationBusy}
                 className="rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-60"
               >
                 {applicationBusy ? "Starting…" : "Prepare application"}
-              </button>
-              <a
-                href={selected.apply_url ?? selected.canonical_url}
+              </button>}
+              {selected.application_path_managed && !selected.application_path && selected.canonical_url &&
+                selected.external_apply_url !== selected.canonical_url ? (
+                <a
+                  href={selected.canonical_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-primary underline"
+                >
+                  View original posting
+                </a>
+              ) : selected.application_path_managed && !selected.application_path ? (
+                selected.external_apply_url ? null : <span role="status">Application path unavailable</span>
+              ) : <a
+                href={selected.application_path_managed
+                  ? selected.application_path?.url
+                  : selected.apply_url ?? selected.canonical_url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-medium text-primary underline"
               >
-                View original posting
-              </a>
+                {selected.application_path_managed && selected.application_path
+                  ? `Apply · Opens on ${selected.application_path.destination_label}`
+                  : "View original posting"}
+              </a>}
             </div>
           </div>
         </section>
-      )}
+      ))}
     </div>
   );
 }

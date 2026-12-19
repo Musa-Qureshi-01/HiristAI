@@ -1,6 +1,5 @@
 import httpx
 import pytest
-
 from src.modules.job_search.discovery.company_classification import (
     assess_india,
     role_category,
@@ -110,12 +109,35 @@ def test_greenhouse_total_and_malformed_rows(monkeypatch):
     assert GreenhouseProvider().fetch_company_jobs("example").completeness == "partial"
 
 
-def test_ashby_board_uses_existing_url_identity_and_structured_location(monkeypatch):
-    url = "https://jobs.ashbyhq.com/example/abc"
-    row = {"title": "Software Engineer", "jobUrl": url, "address": {"postalAddress": {"addressCountry": "IND"}}}
-    mock_pages(monkeypatch, iter([{"jobs": [row]}]))
-    result = AshbyProvider().fetch_company_jobs("example")
+@pytest.mark.parametrize("provider", ["greenhouse", "lever"])
+def test_metadata_snapshot_discards_description_and_unapproved_fields(monkeypatch, provider):
+    posting_id = "d0c6cf8b-06ea-4a4d-a64e-5434548e3aef"
+    if provider == "greenhouse":
+        adapter = GreenhouseProvider()
+        apply = "https://job-boards.greenhouse.io/example/jobs/42"
+        payload = {"jobs": [{"id": 42, "title": "Software Engineer", "location": {"name": "Mumbai"},
+                             "content": "unapproved description", "absolute_url": apply}], "meta": {"total": 1}}
+    else:
+        adapter = LeverProvider()
+        apply = f"https://jobs.lever.co/example/{posting_id}/apply"
+        payload = [{"id": posting_id, "text": "Software Engineer", "categories": {"location": "Remote"},
+                    "country": "IN", "descriptionPlain": "unapproved description", "applyUrl": apply}]
+    requests = mock_pages(monkeypatch, iter([payload]))
+    result = adapter.fetch_company_jobs("example", config={"metadata_only": True})
+    job, = result.jobs
     assert result.completeness == "complete"
+    assert job.apply_url == apply and not job.description_html_or_text and not job.raw_metadata
+    assert job.location_raw == ("Mumbai" if provider == "greenhouse" else "Remote, India")
+    assert "content" not in requests[0].params
+
+
+def test_ashby_board_uses_existing_url_identity_and_structured_location(monkeypatch):
+    url = "https://jobs.ashbyhq.com/Example.ai/abc"
+    row = {"title": "Software Engineer", "jobUrl": url, "address": {"postalAddress": {"addressCountry": "IND"}}}
+    requests = mock_pages(monkeypatch, iter([{"jobs": [row]}]))
+    result = AshbyProvider().fetch_company_jobs("Example.ai")
+    assert result.completeness == "complete"
+    assert requests[0].path == "/posting-api/job-board/Example.ai"
     assert result.observed_ids == {url}
     assert assess_india(result.jobs[0])["status"] == "eligible"
 

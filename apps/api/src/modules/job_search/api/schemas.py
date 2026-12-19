@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -48,6 +48,18 @@ class DiscoveryRunView(BaseModel):
     extraction_evidence: dict | None = None
 
 
+class JobSpyProviderStatusView(BaseModel):
+    board: Literal["naukri", "indeed", "linkedin", "glassdoor", "bayt"]
+    enabled: bool
+    configuration_version: int
+    attempts: int
+    next_attempt_at: datetime | None
+    observations: int
+    last_run_status: str | None
+    last_run_finished_at: datetime | None
+    last_run_evidence: dict[str, Any] | None
+
+
 class JobSummaryView(BaseModel):
     excerpt: str = ""
     match_score: float | None = None
@@ -71,6 +83,11 @@ class JobSummaryView(BaseModel):
     posted_at: datetime | None
     first_seen_at: datetime
     last_seen_at: datetime
+    source_board: Literal["naukri", "indeed", "linkedin", "glassdoor", "bayt"] | None = None
+    source_remote: Literal["himalayas", "jobicy", "remoteok", "weworkremotely"] | None = None
+    source_attribution: str | None = None
+    external_apply_url: str | None = None
+    degree_requirement: Literal["btech_or_equivalent_listed", "unknown"] | None = None
 
 
 class JobSourceProvenance(BaseModel):
@@ -81,8 +98,20 @@ class JobSourceProvenance(BaseModel):
     last_seen_at: datetime
 
 
+class JobApplyPathView(BaseModel):
+    job_id: UUID
+    path_id: UUID
+    source_observation_id: UUID
+    source_board: Literal["naukri", "indeed", "linkedin", "glassdoor", "bayt"]
+    destination_label: str
+    url: str
+    verified_at: datetime
+
+
 class JobDetailView(JobSummaryView):
     apply_url: str | None
+    application_path_managed: bool = False
+    application_path: JobApplyPathView | None = None
     description_text: str
     experience_min_years: float | None
     qualifications: list[str]
@@ -92,8 +121,17 @@ class JobDetailView(JobSummaryView):
     provenance: list[JobSourceProvenance]
 
 
+class MetadataJobView(BaseModel):
+    metadata_only: Literal[True]
+    id: UUID
+    title: str
+    company_name: str
+    location_raw: str | None
+    apply_url: str
+
+
 class JobSearchResponse(BaseModel):
-    items: list[JobSummaryView]
+    items: list[MetadataJobView | JobSummaryView]
     total: int
     page: int
     page_size: int

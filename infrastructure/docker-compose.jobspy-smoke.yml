@@ -1,0 +1,33 @@
+services:
+  redis:
+    image: redis:7-alpine
+    network_mode: none
+    command: ["redis-server", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 2s
+      retries: 15
+  worker:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.python
+    network_mode: service:redis
+    depends_on:
+      redis:
+        condition: service_healthy
+    working_dir: /workspace/apps/workers
+    environment:
+      REDIS_BROKER_URL: redis://127.0.0.1:6379/0
+      REDIS_RESULT_BACKEND: redis://127.0.0.1:6379/1
+      JOB_SEARCH_COMPANY_DISPATCH_ENABLED: "false"
+      JOB_SEARCH_COMPANY_COLLECTION_ENABLED: "false"
+      JOBSPY_SMOKE_BROKER: redis
+    command:
+      - python
+      - -m
+      - pytest
+      - -q
+      - -p
+      - no:cacheprovider
+      - tests/test_jobspy_queue_smoke.py

@@ -29,9 +29,10 @@ from hiristai_database.application_models import (
     CandidateAnswerBank,
     SubmissionReceipt,
 )
-from hiristai_database.job_models import Job
+from hiristai_database.job_models import Job, metadata_only_job
 from hiristai_database.models import Profile
 from hiristai_database.resume_models import DocumentArtifact
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from src.modules.applications.domain.answer_validation import resolve_question_answer
 from src.modules.applications.domain.approval_policy import (
@@ -186,7 +187,7 @@ def create_application_draft(
     if existing is not None:
         return _to_view(db, existing)
 
-    job = db.get(Job, payload.job_id)
+    job = db.scalar(select(Job).where(Job.id == payload.job_id, ~metadata_only_job()))
     if job is None:
         raise HTTPException(404, "Target job not found.")
 

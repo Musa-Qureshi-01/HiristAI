@@ -5,24 +5,34 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from hiristai_database.job_models import Job, JobSource
-from sqlalchemy import asc, select
-
+from hiristai_database.jobspy_models import (
+    JobSpyBoardState,
+    JobSpyObservation,
+    JobSpyPilotRun,
+)
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import asc, func, select
 from src.modules.user.auth import claims
 
 from .. import run_source_discovery, verify_job_availability
+from ..catalog import remote_feeds
 from ..discovery.company_execution import run_manual_discovery
+from ..discovery.remote_execution import RemoteFeedExecution
+from ..discovery.remote_release import RemoteSourceId, pilot_flags
 from ..security import UnsafeUrlError, validate_outbound_url
 from .schemas import (
     DiscoveryRunView,
     JobSourceCreate,
     JobSourceView,
+    JobSpyProviderStatusView,
 )
 
 logger = logging.getLogger("uvicorn.error.job_search.audit")
@@ -82,6 +92,63 @@ def require_admin(request: Request, token: Annotated[dict, Depends(claims)]) -> 
 Admin = Annotated[dict, Depends(require_admin)]
 
 
+class RemoteOfflineAdmission(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+    expected_version: int = Field(ge=0, strict=True)
+
+
+@router.get("/remote-feeds/status", response_model=list[remote_feeds.RemotePilotStatus])
+def remote_feed_status(request: Request, admin: Admin):
+    request.state.job_search_target = "remote-feeds"
+    flags = pilot_flags()
+    now = datetime.now(UTC)
+    if not flags.offline_admitted and (flags.offline_pilot_requested or not (
+            flags.live_collection_requested or flags.live_publication_requested)):
+        return remote_feeds.disabled_status(flags, now)
+    with request.app.state.sessions() as db:
+        return remote_feeds.source_status(db, flags, now)
+
+
+@router.post("/remote-feeds/{source_id}/offline-admission")
+def remote_feed_admission(request: Request, source_id: RemoteSourceId, payload: RemoteOfflineAdmission, admin: Admin):
+    request.state.job_search_target = source_id
+    if not pilot_flags().offline_admitted:
+        raise HTTPException(409, "Remote fixture pilot is disabled.")
+    version = RemoteFeedExecution(request.app.state.sessions).configure(
+        source_id, enabled=payload.enabled, expected_version=payload.expected_version,
+    )
+    if version is None:
+        raise HTTPException(409, "Source configuration changed.")
+    request.state.job_search_outcome = "fixture_enabled" if payload.enabled else "fixture_disabled"
+    return {"source_id": source_id, "offline_enabled": payload.enabled, "configuration_version": version,
+            "live_collection_enabled": False, "live_publication_enabled": False}
+
+
+@router.get("/remote-feeds/pilot/jobs", response_model=remote_feeds.RemotePilotSearch)
+def remote_feed_preview(request: Request, admin: Admin, source_id: RemoteSourceId | None = None,
+                        q: str | None = Query(default=None, max_length=200), page: int = Query(1, ge=1),
+                        page_size: int = Query(20, ge=1, le=50)):
+    request.state.job_search_target = "remote-feed-fixture-catalog"
+    if not pilot_flags().offline_admitted:
+        raise HTTPException(409, "Remote fixture pilot is disabled.")
+    with request.app.state.sessions() as db:
+        return remote_feeds.search_fixture_catalog(db, datetime.now(UTC), source_id=source_id, q=q,
+                                                   page=page, page_size=page_size)
+
+
+@router.get("/remote-feeds/pilot/jobs/{opening_id}", response_model=remote_feeds.RemotePilotJob)
+def remote_feed_preview_detail(request: Request, opening_id: UUID, admin: Admin):
+    request.state.job_search_target = str(opening_id)
+    if not pilot_flags().offline_admitted:
+        raise HTTPException(409, "Remote fixture pilot is disabled.")
+    with request.app.state.sessions() as db:
+        result = remote_feeds.search_fixture_catalog(db, datetime.now(UTC), opening_id=opening_id, page_size=1)
+    if not result.items:
+        raise HTTPException(404, "Fixture opening not found.")
+    return result.items[0]
+
+
 @router.get("/sources", response_model=list[JobSourceView])
 def list_sources(request: Request, admin: Admin):
     """List configured job discovery sources and circuit-breaker health."""
@@ -104,6 +171,38 @@ def list_sources(request: Request, admin: Admin):
             )
             for s in sources
         ]
+
+
+@router.get("/jobspy/status", response_model=list[JobSpyProviderStatusView])
+def list_jobspy_status(request: Request, admin: Admin):
+    """Return read-only status for each staged JobSpy provider board."""
+    del admin
+    with request.app.state.sessions.begin() as db:
+        states = db.scalars(select(JobSpyBoardState).order_by(JobSpyBoardState.board)).all()
+        counts = dict(db.execute(
+            select(JobSpyObservation.board, func.count(JobSpyObservation.id))
+            .group_by(JobSpyObservation.board)
+        ).all())
+        result = []
+        for state in states:
+            latest = db.scalar(
+                select(JobSpyPilotRun)
+                .where(JobSpyPilotRun.board == state.board)
+                .order_by(JobSpyPilotRun.started_at.desc())
+                .limit(1)
+            )
+            result.append(JobSpyProviderStatusView(
+                board=state.board,
+                enabled=state.offline_enabled,
+                configuration_version=state.configuration_version,
+                attempts=state.attempts,
+                next_attempt_at=state.next_attempt_at,
+                observations=counts.get(state.board, 0),
+                last_run_status=latest.status if latest else None,
+                last_run_finished_at=latest.finished_at if latest else None,
+                last_run_evidence=latest.evidence if latest else None,
+            ))
+        return result
 
 
 @router.post("/sources", response_model=JobSourceView, status_code=201)

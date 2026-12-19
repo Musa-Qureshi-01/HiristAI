@@ -19,6 +19,11 @@ export type JobSummary = {
   posted_at: string | null;
   first_seen_at: string;
   last_seen_at: string;
+  source_board?: "naukri" | "indeed" | "linkedin" | "glassdoor" | "bayt" | null;
+  source_remote?: "himalayas" | "jobicy" | "remoteok" | "weworkremotely" | null;
+  source_attribution?: string | null;
+  external_apply_url?: string | null;
+  degree_requirement?: "btech_or_equivalent_listed" | "unknown" | null;
 };
 
 export type GhostRiskSignal = {
@@ -37,6 +42,16 @@ export type JobProvenance = {
 
 export type JobDetail = JobSummary & {
   apply_url: string | null;
+  application_path_managed?: boolean;
+  application_path?: {
+    job_id: string;
+    path_id: string;
+    source_observation_id: string;
+    source_board: "naukri" | "indeed" | "linkedin" | "glassdoor" | "bayt";
+    destination_label: string;
+    url: string;
+    verified_at: string;
+  } | null;
   description_text: string;
   experience_min_years: number | null;
   qualifications: string[];
@@ -45,8 +60,17 @@ export type JobDetail = JobSummary & {
   provenance: JobProvenance[];
 };
 
+export type MetadataJob = {
+  metadata_only: true;
+  id: string;
+  title: string;
+  company_name: string;
+  location_raw: string | null;
+  apply_url: string;
+};
+
 export type JobSearchResponse = {
-  items: JobSummary[];
+  items: (MetadataJob | JobSummary)[];
   total: number;
   page: number;
   page_size: number;

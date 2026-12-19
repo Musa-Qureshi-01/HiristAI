@@ -39,8 +39,10 @@ class ProviderFetchResult(BaseModel):
     expected_count: int | None = None
     strategy: str | None = None
     quarantine_reason: str | None = None
+    board_outcome: Literal["success", "empty", "partial", "blocked", "failed", "malformed"] | None = None
     recovery_document: tuple[str, str] | None = Field(default=None, exclude=True, repr=False)
     recovery_outcome: dict[str, Any] | None = None
+    diagnostics: dict[str, Any] = Field(default_factory=dict)
 
 
 class JobProvider(Protocol):

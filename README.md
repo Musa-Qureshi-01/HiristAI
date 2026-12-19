@@ -108,36 +108,41 @@ User Browser → Next.js (apps/web)
 
 ## Quick Start
 
+For the complete, current local startup procedure, including environment
+configuration, migrations, Redis, Core, Gateway, Web, Celery worker, Celery
+Beat, health checks, and shutdown, see the [local development start guide](docs/START_GUIDE.md).
+
 ### Prerequisites
 
-- **Node.js** ≥ 20 and **pnpm** ≥ 9
-- **Python** ≥ 3.12 and **uv** ≥ 0.5
+- **Node.js** ≥ 24 and **npm** ≥ 11.5
+- **Python** ≥ 3.12 and **uv**
 - **Docker** and **Docker Compose** ≥ 2.x
-- **GNU Make**
+- **Git**
 
-### First-time Setup
+### First-time Setup (summary)
 
-```bash
+```powershell
 # 1. Clone the repository
 git clone https://github.com/your-org/HiristAI.com.git
 cd HiristAI.com
 
-# 2. Run the interactive first-time setup
-make setup
+# 2. Install JavaScript dependencies
+npm install
 
-# 3. Copy and configure environment variables
-cp .env.example .env
-# Edit .env with your API keys and secrets
+# 3. Copy and configure the service environment files
+Copy-Item apps/api/.env.example apps/api/.env
+Copy-Item apps/api-gateway/.env.example apps/api-gateway/.env
+Copy-Item apps/web/.env.example apps/web/.env
+Copy-Item apps/workers/.env.example apps/workers/.env
+Copy-Item packages/ai/.env.example packages/ai/.env
 
-# 4. Start the full development environment
-make dev
+# 4. Follow docs/START_GUIDE.md for uv setup, migrations, and all services
 ```
 
-`make dev` starts:
-- PostgreSQL and Redis via Docker Compose
-- FastAPI dev server with hot-reload (`uvicorn --reload`)
-- Celery worker with auto-reload
-- Next.js dev server with Turbopack
+The current local stack uses an external PostgreSQL/S3-compatible development
+environment, local Redis, FastAPI, the Express Gateway, Celery worker/Beat, and
+Next.js. There is no repository Makefile or single command that starts all of
+these processes.
 
 ### Individual Service Dev
 
@@ -188,6 +193,7 @@ Run `make help` to see all targets with descriptions.
 | Architecture and module boundaries | [Architecture](docs/architecture.md) |
 | Delivery sequence and decision log | [Development plan](docs/development-plan.md) |
 | Gateway contract | [API reference](docs/api.md) |
+| Complete local startup | [Start guide](docs/START_GUIDE.md) |
 | Frontend Guide | [apps/web/README.md](apps/web/README.md) |
 | Implementation context | [Project context](docs/context.md) |
 
