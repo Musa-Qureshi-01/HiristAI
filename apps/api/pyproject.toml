@@ -26,7 +26,8 @@ dev = ["pytest>=8,<10", "moto[s3]>=5,<6", "ruff>=0.9,<1"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["src/modules/user/tests", "src/modules/jobs/tests"]
+testpaths = ["src/modules"]
+addopts = "--import-mode=importlib"
 
 [tool.uv.sources]
 hiristai-database = { path = "../../packages/database", editable = true }

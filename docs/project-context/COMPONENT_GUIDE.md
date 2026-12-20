@@ -6,7 +6,7 @@ This guide follows the implementation present in the repository. Read [ARCHITECT
 
 ### `apps/web` — Next.js candidate experience
 
-**Purpose.** Landing, candidate shell and feature screens. App Router pages under `app/(candidate)` select page-level views; reusable feature workspaces under `features/` own API URL builders, client state, forms and rendering. Shared page composition/navigation lives in `components/candidate-page.tsx`, `candidate-nav.tsx`, `jobs-board.tsx` and `job-discovery.tsx`.
+**Purpose.** Landing, candidate shell and feature screens. App Router pages under `app/(candidate)` select page-level views; reusable feature workspaces under `features/` own API URL builders, client state, forms and rendering. Shared page composition/navigation lives in `components/candidate-page.tsx`, `candidate-nav.tsx` and `job-discovery.tsx`.
 
 **Important areas.** `app/page.tsx`, `app/layout.tsx`, `app/(candidate)/*/page.tsx`, `features/{applications,application-tracker,calendar,email-intelligence,followups,integrations,interviews,job-alerts,notifications,personalization,resume-studio,responses}/*`, `lib/profile.ts`, `lib/jobs.ts`, `proxy.ts`, `styles/*`, `components/ui/*`.
 

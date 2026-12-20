@@ -3,25 +3,20 @@ import { SignOutButton } from "@clerk/nextjs";
 import { redirect } from "next/navigation";
 import { JobDiscovery } from "@/components/job-discovery";
 import { Button } from "@/components/ui/button";
-import { jobsSearchUrl, type JobSearchResponse } from "@/lib/jobs";
+import { loadJobs, type JobSearchResponse } from "@/lib/jobs";
+import { requestErrorMessage } from "@/lib/request-error";
 
 export default async function JobsPage() {
   const session = await auth();
   if (!session.userId) redirect("/auth/login");
 
-  let initial: JobSearchResponse = { items: [], total: 0, page: 1, page_size: 20 };
+  let initial: JobSearchResponse | undefined;
+  let initialError: string | undefined;
   try {
     const token = await session.getToken();
-    const res = await fetch(jobsSearchUrl(), {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    });
-    if (res.ok) {
-      initial = await res.json();
-    }
-  } catch {
-    // Render empty state; client component surfaces retry controls.
+    initial = await loadJobs(token, undefined, AbortSignal.timeout(10000));
+  } catch (error) {
+    initialError = requestErrorMessage(error, "Could not load jobs right now. Please try again.");
   }
 
   return (
@@ -43,7 +38,7 @@ export default async function JobsPage() {
       <p className="mt-2 mb-8 text-sm text-muted-foreground">
         Search openings from employer career sites and job boards.
       </p>
-      <JobDiscovery initial={initial} />
+      <JobDiscovery initial={initial} initialError={initialError} />
     </main>
   );
 }

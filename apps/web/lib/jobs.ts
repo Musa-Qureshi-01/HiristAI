@@ -1,3 +1,5 @@
+import { requireOk } from "./request-error";
+
 export type JobSummary = {
   id: string;
   title: string;
@@ -98,4 +100,18 @@ export function jobsSearchUrl(
 export function jobDetailUrl(jobId: string) {
   const base = process.env.NEXT_PUBLIC_GATEWAY_URL || "http://localhost:4000";
   return new URL(`/api/v1/job-ingestion/jobs/${jobId}`, base).href;
+}
+
+export async function loadJobs(
+  token: string | null,
+  params?: Parameters<typeof jobsSearchUrl>[0],
+  signal?: AbortSignal,
+): Promise<JobSearchResponse> {
+  const response = await fetch(jobsSearchUrl(params), {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal,
+  });
+  requireOk(response, "Could not load jobs right now. Please try again.");
+  return response.json();
 }

@@ -7,14 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
-  candidateContextUrl,
   candidateEvidenceUrl,
   evaluateMatchUrl,
   feedbackUrl,
   matchDetailUrl,
-  recommendationsUrl,
+  loadPersonalization,
+  mutateAndReload,
   refreshMatchingUrl,
 } from "../api/client";
+import { requestErrorMessage, requireOk } from "@/lib/request-error";
 import type {
   CandidateContext,
   MatchDetail,
@@ -39,32 +40,25 @@ export function PersonalizedFeed() {
   const [refreshing, setRefreshing] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [detail, setDetail] = useState<MatchDetail | null>(null);
 
   const loadFeed = useCallback(
     async (selectedBucket = bucket, search = query) => {
       setLoading(true);
       setError(null);
+      setLoadError(null);
       try {
         const token = await getToken();
         const params =
           selectedBucket === "saved"
             ? { status: "saved", q: search || undefined }
             : { bucket: selectedBucket || undefined, q: search || undefined };
-        const [feedRes, ctxRes] = await Promise.all([
-          fetch(recommendationsUrl(params), {
-            headers: { Authorization: `Bearer ${token}` },
-            cache: "no-store",
-          }),
-          fetch(candidateContextUrl(), {
-            headers: { Authorization: `Bearer ${token}` },
-            cache: "no-store",
-          }),
-        ]);
-        if (feedRes.ok) setFeed(await feedRes.json());
-        if (ctxRes.ok) setContext(await ctxRes.json());
-      } catch {
-        setError("Could not load personalized recommendations.");
+        const result = await loadPersonalization(token, params);
+        setFeed(result.feed);
+        setContext(result.context);
+      } catch (error) {
+        setLoadError(requestErrorMessage(error, "Could not load personalized recommendations."));
       } finally {
         setLoading(false);
       }
@@ -81,37 +75,36 @@ export function PersonalizedFeed() {
     setError(null);
     try {
       const token = await getToken();
-      const res = await fetch(refreshMatchingUrl(false), {
+      await mutateAndReload(refreshMatchingUrl(false), {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error();
-      await loadFeed();
-    } catch {
-      setError("Could not refresh recommendations right now.");
+      }, "Could not refresh recommendations right now.", loadFeed);
+    } catch (error) {
+      setError(requestErrorMessage(error, "Could not refresh recommendations right now."));
     } finally {
       setRefreshing(false);
     }
   }
 
   async function handleFeedback(jobId: string, action: "save" | "dismiss" | "unsave") {
+    setError(null);
     try {
       const token = await getToken();
-      await fetch(feedbackUrl(), {
+      await mutateAndReload(feedbackUrl(), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ job_id: jobId, action }),
-      });
-      await loadFeed();
-    } catch {
-      setError("Could not save recommendation feedback.");
+      }, "Could not save recommendation feedback.", loadFeed);
+    } catch (error) {
+      setError(requestErrorMessage(error, "Could not save recommendation feedback."));
     }
   }
 
   async function openDetail(jobId: string, runAi = false) {
+    setError(null);
     if (runAi) setEvaluating(true);
     try {
       const token = await getToken();
@@ -120,29 +113,29 @@ export function PersonalizedFeed() {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });
-      if (!res.ok) throw new Error();
+      requireOk(res, "Could not load match analysis.");
       setDetail(await res.json());
-    } catch {
-      setError("Could not load match analysis.");
+    } catch (error) {
+      setError(requestErrorMessage(error, "Could not load match analysis."));
     } finally {
       setEvaluating(false);
     }
   }
 
   async function confirmEvidence(evidenceId: string, confirmed: boolean) {
+    setError(null);
     try {
       const token = await getToken();
-      await fetch(candidateEvidenceUrl(evidenceId), {
+      await mutateAndReload(candidateEvidenceUrl(evidenceId), {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ confirmed }),
-      });
-      await loadFeed();
-    } catch {
-      setError("Could not update evidence confirmation.");
+      }, "Could not update evidence confirmation.", loadFeed);
+    } catch (error) {
+      setError(requestErrorMessage(error, "Could not update evidence confirmation."));
     }
   }
 
@@ -160,7 +153,7 @@ export function PersonalizedFeed() {
         </Button>
       </div>
 
-      {context && context.evidence.length > 0 && (
+      {!loadError && context && context.evidence.length > 0 && (
         <Card className="p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium">
@@ -232,17 +225,25 @@ export function PersonalizedFeed() {
         </p>
       )}
 
-      {loading ? (
+      {loadError ? (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive-bg p-3 text-sm text-destructive">
+          <p>{loadError}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" disabled={loading}
+            onClick={() => void loadFeed()}>
+            Retry recommendations
+          </Button>
+        </div>
+      ) : loading ? (
         <div className="space-y-3">
           {[1, 2].map((n) => (
             <Card key={n} className="h-24 animate-pulse bg-muted/60" />
           ))}
         </div>
-      ) : !feed || feed.items.length === 0 ? (
+      ) : feed?.items.length === 0 ? (
         <Card className="p-6 text-center text-sm text-muted-foreground">
           No personalized recommendations yet. Click <strong>Refresh matches</strong> to evaluate active jobs against your profile.
         </Card>
-      ) : (
+      ) : feed ? (
         <div className="space-y-3">
           {feed.items.map((item) => (
             <Card key={item.job_id} className="p-4">
@@ -311,7 +312,7 @@ export function PersonalizedFeed() {
             </Card>
           ))}
         </div>
-      )}
+      ) : null}
 
       {detail && (
         <Card className="p-5 space-y-4 border-border-strong">

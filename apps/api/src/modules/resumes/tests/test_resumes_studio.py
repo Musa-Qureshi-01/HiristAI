@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
 from src.modules.resumes.domain.assessment import assess_resume_ats
 from src.modules.resumes.domain.document import default_resume_content
 from src.modules.resumes.domain.evidence_validator import validate_suggestions
@@ -106,6 +107,7 @@ def test_ats_assessment_breakdown() -> None:
     assert 0.5 < res.overall_alignment <= 1.0
 
 
+@pytest.mark.usefixtures("renderer_integration")
 def test_resume_studio_lifecycle_concurrency_export_and_idor(db_sessions) -> None:
     with db_sessions.begin() as db:
         up_id = uuid.uuid4()

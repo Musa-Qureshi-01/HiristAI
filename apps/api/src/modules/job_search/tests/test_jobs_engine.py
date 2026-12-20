@@ -9,10 +9,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hiristai_database.base import Base
-from hiristai_database.job_models import Job, JobSource, JobSourceMapping
+from hiristai_database.job_models import (
+    Company,
+    Job,
+    JobSource,
+    JobSourceMapping,
+    OutboxEvent,
+)
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
 from src.modules.job_search import run_source_discovery, verify_job_availability
 from src.modules.job_search.api import router as jobs_router
 from src.modules.job_search.discovery.enrichment import enrich_job_record
@@ -151,6 +158,57 @@ def test_cross_source_deduplication_and_enrichment_cache(db_sessions, fixture_dn
 
         mappings = db.scalars(select(JobSourceMapping)).all()
         assert len(mappings) == 2
+
+
+def test_discovery_logs_sanitized_rejection_counts(db_sessions, fixture_dns, caplog) -> None:
+    valid = RawJobPosting(
+        external_id="valid", title="Backend Engineer", company_name="Acme",
+        source_url="https://example.com/jobs/valid",
+        description_html_or_text="Python backend services",
+    )
+    postings = [
+        valid,
+        valid.model_copy(update={"external_id": "missing-title", "title": ""}),
+        valid.model_copy(update={"external_id": "missing-url", "source_url": ""}),
+        valid.model_copy(update={
+            "external_id": "unsafe", "source_url": "https://user:secret-token@127.0.0.1/private",
+            "description_html_or_text": "private-payload-marker",
+        }),
+        valid.model_copy(update={
+            "external_id": "metadata-policy", "company_name": "Restricted Company",
+            "source_url": "https://example.com/jobs/private-url-marker",
+        }),
+    ]
+
+    class StaticProvider:
+        provider_type = "greenhouse"
+
+        def fetch_jobs(self, board_token_or_url, *, config=None):
+            return ProviderFetchResult(provider_type=self.provider_type, jobs=postings)
+
+    with db_sessions.begin() as db:
+        source = JobSource(name="Fixture", provider_type="greenhouse", board_token_or_url="private-board-token")
+        db.add_all([source, Company(
+            name="Restricted Company", normalized_name="restricted company",
+            career_validation={"metadata_only": True},
+        )])
+        db.flush()
+        run = run_source_discovery(db, source, provider=StaticProvider())
+        assert run.status == "completed"
+        assert (run.jobs_fetched, run.jobs_created, run.jobs_updated, run.jobs_deduped) == (5, 1, 0, 0)
+        jobs = db.scalars(select(Job)).all()
+        assert len(jobs) == 1
+        assert jobs[0].verification_status == "unverified"
+        assert len(db.scalars(select(JobSourceMapping)).all()) == 1
+        assert len(db.scalars(select(OutboxEvent)).all()) == 1
+        records = [r for r in caplog.records if r.message.startswith("Job postings rejected")]
+        assert len(records) == 1
+        assert records[0].args == (
+            run.id, source.id, 4,
+            {"invalid_value": 1, "missing_title_or_source_url": 2, "unsafe_url": 1},
+        )
+        for secret in ("secret-token", "private-payload-marker", "private-url-marker", "private-board-token", "https://"):
+            assert secret not in records[0].message
 
 
 def test_new_ingested_job_is_unverified_and_rediscovery_preserves_probe(db_sessions, monkeypatch) -> None:
@@ -362,6 +420,7 @@ def test_signed_operator_boundary_for_all_admin_routes(db_sessions, caplog, monk
 
     import jwt
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     from src.modules.job_search.api import admin_routes
 
     app = FastAPI()
@@ -432,6 +491,7 @@ def test_signed_operator_boundary_for_all_admin_routes(db_sessions, caplog, monk
     assert '"outcome": "verified"' in caplog.text
 
 
+@pytest.mark.usefixtures("live_provider")
 def test_live_permitted_greenhouse_source() -> None:
     """Verify real public ATS discovery against Greenhouse's public board API."""
     provider = GreenhouseProvider()

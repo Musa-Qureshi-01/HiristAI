@@ -349,6 +349,7 @@ def test_search_api_and_authorization_boundaries(db_sessions) -> None:
     assert ok.status_code == 201
 
 
+@pytest.mark.usefixtures("live_provider")
 def test_live_permitted_greenhouse_source() -> None:
     """Verify real public ATS discovery against Greenhouse's public board API."""
     provider = GreenhouseProvider()

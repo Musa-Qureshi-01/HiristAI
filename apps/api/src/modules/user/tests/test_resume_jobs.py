@@ -9,7 +9,8 @@ from hiristai_database.resume_jobs import (
     release_dispatch,
     reserve_dispatch_batch,
 )
-from test_profiles import PDF, PREFS, pdf, upload
+
+from src.modules.user.tests.test_profiles import PDF, PREFS, pdf, upload
 
 
 def test_overdue_check_uses_current_pending_jobs(client, headers):

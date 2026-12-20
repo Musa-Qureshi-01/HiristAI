@@ -135,7 +135,7 @@ DB writes normally happen inside `sessions.begin`, giving commit-on-success and 
 
 ### Search jobs
 
-`jobs-board.tsx` (server-rendered initial load) or `job-discovery.tsx` (client search) builds `NEXT_PUBLIC_GATEWAY_URL/api/v1/job-ingestion/jobs`, sends Clerk bearer → Gateway routes alias → Core `/jobs` → `candidate_routes.search_jobs` validates query → catalog `queries.search_jobs` applies SQL-side filters/count/page and candidate-specific matching → response `JobSearchResponse`. Detail uses `GET .../jobs/{id}` and returns description, apply/canonical URL, provenance and risk evidence.
+`apps/web/app/(candidate)/jobs/page.tsx` (server-rendered initial load via `lib/jobs.ts`) and `job-discovery.tsx` (client search) build `NEXT_PUBLIC_GATEWAY_URL/api/v1/job-ingestion/jobs`, send Clerk bearer → Gateway routes alias → Core `/jobs` → `candidate_routes.search_jobs` validates query → catalog `queries.search_jobs` applies SQL-side filters/count/page and candidate-specific matching → response `JobSearchResponse`. Detail uses `GET .../jobs/{id}` and returns description, apply/canonical URL, provenance and risk evidence.
 
 ### Create and approve an application
 

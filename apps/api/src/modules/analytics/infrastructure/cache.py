@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from typing import Any
 from uuid import UUID
+
+logger = logging.getLogger(__name__)
 
 
 def _redis_client():
@@ -18,6 +21,7 @@ def _redis_client():
 
         return redis.Redis.from_url(url, socket_connect_timeout=0.5, socket_timeout=0.5)
     except Exception:  # noqa: BLE001
+        logger.warning("Analytics cache failure operation=client_init reason=redis_client_error")
         return None
 
 
@@ -33,8 +37,13 @@ def get_cached_json(key: str) -> dict | None:
         return None
     try:
         val = client.get(key)
+    except Exception:  # noqa: BLE001
+        logger.warning("Analytics cache failure operation=get reason=redis_error")
+        return None
+    try:
         return json.loads(val) if val else None
     except Exception:  # noqa: BLE001
+        logger.warning("Analytics cache failure operation=get reason=invalid_cached_data")
         return None
 
 
@@ -43,8 +52,14 @@ def set_cached_json(key: str, data: dict, ttl_seconds: int = 120) -> None:
     if client is None:
         return
     try:
-        client.setex(key, ttl_seconds, json.dumps(data, default=str))
+        payload = json.dumps(data, default=str)
     except Exception:  # noqa: BLE001
+        logger.warning("Analytics cache failure operation=set reason=serialization_error")
+        return
+    try:
+        client.setex(key, ttl_seconds, payload)
+    except Exception:  # noqa: BLE001
+        logger.warning("Analytics cache failure operation=set reason=redis_error")
         return
 
 
@@ -54,6 +69,11 @@ def invalidate_profile_cache(profile_id: UUID) -> int:
         return 0
     try:
         keys = list(client.scan_iter(match=f"analytics:{profile_id}:*", count=100))
+    except Exception:  # noqa: BLE001
+        logger.warning("Analytics cache failure operation=scan reason=redis_error")
+        return 0
+    try:
         return int(client.delete(*keys)) if keys else 0
     except Exception:  # noqa: BLE001
+        logger.warning("Analytics cache failure operation=delete reason=redis_error")
         return 0

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -40,6 +42,7 @@ from .normalization import (
 
 CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_MINUTES = 15
+logger = logging.getLogger(__name__)
 
 
 def _get_or_create_company(
@@ -300,8 +303,10 @@ def persist_discovery_postings(
     jobs_by_url = {j.canonical_url: j for j in active_jobs}
     jobs_by_fp = {j.fingerprint: j for j in active_jobs if j.status == "active"}
 
+    rejections: Counter[str] = Counter()
     for raw in fetched.jobs:
         if not raw.title or not raw.source_url:
+            rejections["missing_title_or_source_url"] += 1
             continue
         try:
             outcome, _ = _upsert_job_from_raw(
@@ -323,8 +328,19 @@ def persist_discovery_postings(
                 run.jobs_updated += 1
             else:
                 run.jobs_deduped += 1
-        except (UnsafeUrlError, ValueError):
+        except UnsafeUrlError:
+            rejections["unsafe_url"] += 1
             continue
+        except ValueError:
+            rejections["invalid_value"] += 1
+            continue
+
+    if rejections:
+        # Fixed reason labels only: never log provider content or exception messages.
+        logger.warning(
+            "Job postings rejected run_id=%s source_id=%s rejected=%d reasons=%s",
+            run.id, source.id, sum(rejections.values()), dict(sorted(rejections.items())),
+        )
 
 
 def run_source_discovery(

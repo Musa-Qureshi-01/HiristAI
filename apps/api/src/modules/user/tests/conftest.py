@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from hiristai_database.migration import migration_config
 from moto import mock_aws
+
 from src import main
 from src.modules.user import resumes
 
@@ -73,8 +74,10 @@ def migrate(url):
 
 
 @pytest.fixture(scope="session")
-def database(tmp_path_factory):
+def database(tmp_path_factory, request):
     """Create and migrate an isolated PostgreSQL cluster. Never connect to a developer database."""
+    if not request.config.getoption("--run-postgres"):
+        pytest.skip("Pass --run-postgres to start disposable PostgreSQL integration tests.")
     folder = os.environ.get("PGBIN")
     if not folder:
         with docker_database() as url:

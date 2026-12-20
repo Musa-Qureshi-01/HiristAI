@@ -21,169 +21,136 @@
 
 ## Overview
 
-The India-first private beta targets up to 100 active users. Planned capabilities include:
-
-- **Job Discovery** — Scheduled scans of permitted company career pages produce traceable openings for personalized matching. Supplemental sources require explicit access and confidence policies.
-- **Application Preparation** — A Chrome extension fills supported forms from approved facts and documents, then stops for the candidate's review and submission.
-- **Resume Tailoring** — LLM-driven resume customisation per job description to maximise ATS pass-through rates.
-- **Application Tracking** — Unified dashboard showing every job discovered, applied to, and the current status (applied → screening → interview → offer).
-- **Scheduled Checks** — Workers check permitted sources twice per weekday and once per weekend day, subject to provider limits.
+The India-first private beta targets up to 100 active users. The repository contains job discovery and browsing, candidate profiles and matching, resume tailoring, application preparation and tracking, and related dashboard workflows. See the [private beta PRD](docs/prd.md) for product requirements and release acceptance criteria. New provider access and live collection must be explicitly approved and enabled; the presence of an adapter does not imply that it is active.
 
 ---
 
 ## Architecture
 
-The approved beta uses a modular monolith behind the API Gateway. The layout, stack, and setup sketches below reflect earlier planning. For current boundaries and implementation status, use the [architecture](docs/architecture.md), [development plan](docs/development-plan.md), and [PRD](docs/prd.md).
+HiristAI is a modular monolith with an Express API Gateway in front of the FastAPI Core API and Celery processes for background work. TypeScript uses npm workspaces and Turborepo. Python applications and libraries use separate uv projects with local package dependencies.
 
-The platform is a **polyglot monorepo** managed with [Turborepo](https://turbo.build) (TypeScript layer) and [uv workspaces](https://docs.astral.sh/uv/concepts/workspaces/) (Python layer).
-
-```
-HiristAI.com/
-├── apps/
-│   ├── web/                  # Next.js 15 customer-facing frontend & dashboard
-│   ├── api/                  # FastAPI async REST + WebSocket backend
-│   ├── workers/              # Celery distributed task workers (scraping, AI processing)
-│   ├── browser-automation/   # Playwright engine for autonomous form-filling
-│   └── scheduler/            # APScheduler / Celery Beat job scheduler
-├── packages/
-│   ├── design-system/        # Shared React component library (shadcn/ui base)
-│   ├── shared-typescript/    # Shared TS utilities, hooks, and constants
-│   ├── shared-python/        # Shared Python utilities, models, and helpers
-│   ├── contracts/
-│   │   ├── typescript/       # API contract types (generated from OpenAPI)
-│   │   └── python/           # Pydantic schemas (source of truth)
-│   └── config/               # Shared tooling configs (ESLint, TSConfig, etc.)
-├── infrastructure/
-│   ├── docker/               # Docker Compose files (dev, staging, prod)
-│   ├── terraform/            # IaC for cloud resources
-│   └── k8s/                  # Kubernetes manifests
-├── docs/
-│   └── architecture/         # Architecture decision records (ADRs) and diagrams
-├── scripts/                  # Developer utility scripts
-├── tests/                    # Cross-cutting end-to-end and integration tests
-└── .github/                  # CI/CD workflows and PR templates
+```text
+Browser -> Web (Next.js, 3000) -> API Gateway (Express, 4000)
+                                     |
+                              Core API (FastAPI, 4001)
+                               |                    |
+                     PostgreSQL/private S3         Redis
+                                                     |
+                                              Celery workers
+                                             Celery Beat -> Redis
 ```
 
-### Request Flow
+The public backend boundary is the Gateway: it verifies Clerk sessions and forwards short-lived internal JWTs to Core. Workers share Core services and database models. Browser automation and document processing are libraries, not separate local service processes. See [architecture](docs/architecture.md) for intended module boundaries and [START_GUIDE.md](docs/START_GUIDE.md) for local runtime topology.
 
-```
-User Browser → Next.js (apps/web)
-                  ↓ REST / WebSocket
-             FastAPI (apps/api)
-                  ↓ Celery tasks via Redis
-        ┌─────────┴───────────────────┐
-   Celery Workers              Playwright Engine
-   (apps/workers)         (apps/browser-automation)
-        ↓                            ↓
-   PostgreSQL                  Job Boards
-   Redis Cache
-```
+## Repository Structure
 
----
+| Path | Responsibility |
+|---|---|
+| `apps/web` | Next.js App Router frontend |
+| `apps/api-gateway` | Express authentication, routing and proxy boundary |
+| `apps/api` | FastAPI modular Core API |
+| `apps/workers` | Celery workers and Beat scheduling; local Redis Compose file |
+| `packages/database` | SQLAlchemy models, migrations, database and storage access |
+| `packages/ai`, `packages/documents` | AI gateway and document parsing libraries |
+| `packages/browser-automation`, `packages/integrations` | Browser execution and provider integration libraries |
+| `packages/resume-renderer`, `packages/mcp-tools` | Resume rendering and MCP tooling |
+| `packages/auth`, `packages/ui`, `packages/eslint-config`, `packages/typescript-config` | Shared TypeScript utilities, UI and tooling |
+| `infrastructure` | Python Dockerfile and Compose configurations |
+| `docs` | Requirements, architecture, guides, and implementation context |
 
 ## Tech Stack
 
-| Layer | Technology | Purpose |
-|---|---|---|
-| **Frontend** | Next.js 15 (App Router) | Web application and dashboard |
-| **Styling** | Tailwind CSS + shadcn/ui | UI components and design system |
-| **Auth** | Clerk | Authentication and user management |
-| **State** | Zustand + TanStack Query | Client state and server-data sync |
-| **API** | FastAPI (Python 3.12) | Async REST API and WebSocket |
-| **Task Queue** | Celery + Redis | Distributed background task processing |
-| **Browser Automation** | Playwright | Headless browser for job applications |
-| **Scheduling** | APScheduler / Celery Beat | Cron-like job scheduling |
-| **Database** | PostgreSQL 16 (async via asyncpg) | Primary data store |
-| **Cache / Broker** | Redis 7 | Caching, Celery broker, and results backend |
-| **ORM** | SQLAlchemy 2 (async) + Alembic | DB models and migrations |
-| **AI** | OpenAI GPT-4o / Google Gemini | Resume tailoring, job matching, chat |
-| **Storage** | S3-compatible (Cloudflare R2) | Resume files and attachments |
-| **Email** | Resend | Transactional emails and digests |
-| **Observability** | Sentry + OpenTelemetry | Error tracking and distributed tracing |
-| **Build** | Turborepo + uv | Monorepo task orchestration |
-| **CI/CD** | GitHub Actions | Lint, test, build, and deploy pipelines |
-| **IaC** | Terraform + Docker | Infrastructure provisioning and containerisation |
+| Layer | Technology |
+|---|---|
+| Web | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
+| Gateway and authentication | Express 5, Clerk, Ed25519 internal JWTs |
+| Core API | FastAPI, Python 3.12, Uvicorn |
+| Background processing | Celery workers and Celery Beat, Redis 7 |
+| Database | PostgreSQL, synchronous SQLAlchemy 2, psycopg, Alembic, pgvector |
+| Object storage | Private S3-compatible storage |
+| AI and documents | LiteLLM via the AI Gateway, Docling, pypdf |
+| Browser automation | Playwright |
+| Tooling | npm workspaces, Turborepo, uv, ESLint, Ruff, Vitest, pytest |
 
 ---
 
 ## Quick Start
 
-For the complete, current local startup procedure, including environment
-configuration, migrations, Redis, Core, Gateway, Web, Celery worker, Celery
-Beat, health checks, and shutdown, see the [local development start guide](docs/START_GUIDE.md).
+Use the [local development start guide](docs/START_GUIDE.md) for the complete sequence, including configuration, worker installation, migrations, all six local processes, health checks, and shutdown. The commands below are the repository's declared workflows, not a guarantee that a fresh install or external service is currently available.
 
 ### Prerequisites
 
-- **Node.js** ≥ 24 and **npm** ≥ 11.5
-- **Python** ≥ 3.12 and **uv**
-- **Docker** and **Docker Compose** ≥ 2.x
-- **Git**
+- Node.js 24 or newer; npm **11.5.2 or a compatible 11.x version** (`^11.5.2` in the root manifest).
+- Python 3.12 and uv.
+- Docker with Docker Compose, Git, and access to the configured development database and private object storage.
 
-### First-time Setup (summary)
+### First-time setup
+
+From the repository root:
 
 ```powershell
-# 1. Clone the repository
-git clone https://github.com/your-org/HiristAI.com.git
-cd HiristAI.com
-
-# 2. Install JavaScript dependencies
 npm install
-
-# 3. Copy and configure the service environment files
-Copy-Item apps/api/.env.example apps/api/.env
-Copy-Item apps/api-gateway/.env.example apps/api-gateway/.env
-Copy-Item apps/web/.env.example apps/web/.env
-Copy-Item apps/workers/.env.example apps/workers/.env
-Copy-Item packages/ai/.env.example packages/ai/.env
-
-# 4. Follow docs/START_GUIDE.md for uv setup, migrations, and all services
+uv sync --project apps/api --locked
+uv sync --project packages/database --locked
 ```
 
-The current local stack uses an external PostgreSQL/S3-compatible development
-environment, local Redis, FastAPI, the Express Gateway, Celery worker/Beat, and
-Next.js. There is no repository Makefile or single command that starts all of
-these processes.
+For the first-time worker virtual environment and editable installs, follow the exact commands in [START_GUIDE.md](docs/START_GUIDE.md#first-time-setup). The worker does not have a checked-in lockfile. Copy the `.env.example` files in `apps/api`, `apps/api-gateway`, `apps/web`, `apps/workers`, and `packages/ai` to `.env` only if not already present. Configure the development environment as documented; never commit secrets or overwrite an existing local environment file.
 
-### Individual Service Dev
+After configuring the development database, follow the guide's [migration command](docs/START_GUIDE.md#apply-database-migrations) before starting Core and workers. Keep live-provider flags off unless explicitly approved.
 
-```bash
-make dev-web       # Next.js only (port 3000)
-make dev-api       # FastAPI only (port 8000)
-make dev-workers   # Celery worker only
-```
+### Individual service development
+
+Run these commands from the repository root in separate terminals, after setup:
+
+| Service | Command |
+|---|---|
+| Local Redis (6379) | `docker compose -f apps/workers/docker-compose.redis.yml up -d` |
+| Core API (4001) | `npm run dev --workspace=@repo/api` |
+| API Gateway (4000) | `npm run dev --workspace=api-gateway` |
+| Web (3000) | `npm run dev --workspace=web` |
+| Celery worker | See [worker command](docs/START_GUIDE.md#terminal-4-celery-worker) |
+| Celery Beat (one process) | See [Beat command](docs/START_GUIDE.md#terminal-5-celery-beat) |
+
+Open `http://localhost:3000`; Web uses the Gateway on port 4000, not Core directly. See the guide for health and shutdown commands. There is no Makefile or single all-services start command: `npm run dev` runs the configured Turborepo task, not Redis or the separate Celery processes.
+
+`infrastructure/docker-compose.dev.yml` defines Redis, Core and a worker only; it is not the complete local stack. The JobSpy smoke Compose file and its staging overlay are dedicated test configurations, not the normal development startup; see [Job Search acceptance criteria](docs/job-search/ACCEPTANCE_CRITERIA.md) for the opt-in fixture workflows.
 
 ---
 
 ## Development
 
-### Available Make Targets
+### Available checks and tasks
 
-Run `make help` to see all targets with descriptions.
+From the repository root, with dependencies installed:
 
-| Target | Description |
+| Command | Scope |
 |---|---|
-| `make install` | Install all Node and Python dependencies |
-| `make dev` | Start full development stack |
-| `make build` | Build all apps and packages |
-| `make lint` | Run ESLint + Ruff linters |
-| `make format` | Auto-format with Prettier + Ruff |
-| `make type-check` | TypeScript + mypy type checking |
-| `make test` | Run all test suites |
-| `make test-api` | Run Python API tests only |
-| `make test-e2e` | Run Playwright E2E tests |
-| `make db-migrate` | Apply pending database migrations |
-| `make db-rollback` | Rollback last migration |
-| `make db-seed` | Seed database with development data |
-| `make docker-dev` | Start Docker dev environment |
-| `make clean` | Remove all build artifacts and caches |
+| `npm run lint` | Configured Turborepo lint tasks |
+| `npm run check-types` | Configured Turborepo type-check tasks |
+| `npm run build` | Configured Turborepo build tasks |
+| `npm run lint --workspace=web` | Web ESLint |
+| `npm run check-types --workspace=web` | Web Next.js route type generation and TypeScript |
+| `npm run build --workspace=web` | Web production build |
+| `npm run gateway:test` | Gateway Vitest suite |
+| `npm run gateway:check-types` | Gateway TypeScript check |
 
-### Code Style
+For API tests, from `apps/api`:
 
-- **TypeScript/JS:** Prettier + ESLint (config in `packages/config/`)
-- **Python:** Ruff (format + lint) + mypy (types), configured in `pyproject.toml`
-- **Git hooks:** Husky + lint-staged run checks pre-commit
+```powershell
+uv run --locked pytest --collect-only
+uv run --locked pytest
+```
+
+Default API discovery covers `src/modules`. External PostgreSQL, live-provider and renderer tests are opt-in (`--run-postgres`, `--run-live-provider`, `--run-renderer`); the isolated JobSpy staging rehearsal has its own explicit gate. See [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md) for the outstanding M0 locked-install dependency verification and current test results. Do not treat a failed locked sync or missing test dependency as a passing test run.
+
+### Code style
+
+- TypeScript/JavaScript: use ESLint and Prettier; shared configuration lives in `packages/eslint-config` and `packages/typescript-config`.
+- Python: follow [code standards](docs/code-standards.md) and the relevant project's Ruff configuration.
+- Read the applicable `AGENTS.md` files before changing code; preserve existing contracts and run the relevant checks.
 
 ---
+
 
 ## Documentation
 
@@ -203,7 +170,7 @@ Run `make help` to see all targets with descriptions.
 
 1. Fork the repository and create a feature branch (`git checkout -b feat/your-feature`)
 2. Make changes following the code style guidelines
-3. Ensure all checks pass: `make lint type-check test`
+3. Run the relevant checks listed in Development; report any failures or environment blockers.
 4. Submit a pull request — the CI pipeline will run automatically
 
 For large changes, open a GitHub Discussion first to align on the approach.

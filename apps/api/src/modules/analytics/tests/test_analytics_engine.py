@@ -5,7 +5,7 @@ from __future__ import annotations
 import statistics
 import time
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import hiristai_database.models  # noqa: F401
 import pytest
@@ -40,11 +40,13 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
 from src.modules.analytics.domain.metric_definitions import (
     MIN_SAMPLE_SIZE,
     safe_csv_cell,
     safe_rate,
 )
+from src.modules.analytics.infrastructure import cache
 from src.modules.analytics.infrastructure.cache import (
     invalidate_profile_cache,
     make_cache_key,
@@ -554,6 +556,62 @@ def test_zero_denominators_small_sample_resumes_skills_and_csv_escaping(db_sessi
     assert "'+EvilCorp" in csv_res.text
 
 
+@pytest.mark.parametrize("path,scope,ttl", [
+    ("/analytics/overview", "overview", 120),
+    ("/analytics/career-insights", "insights", 300),
+])
+def test_cache_diagnostics_preserve_analytics_results(db_sessions, monkeypatch, caplog, path, scope, ttl):
+    with db_sessions() as db:
+        profile, _, _ = _seed_candidate_bundle(db, "user_cache", "cache@example.com")
+
+    # Store real serialized service responses in memory; never connect to Redis.
+    entries = {}
+    redis_client = Mock()
+    redis_client.get.side_effect = entries.get
+    redis_client.setex.side_effect = lambda key, seconds, payload: entries.__setitem__(key, payload)
+    monkeypatch.setattr(cache, "_redis_client", lambda: redis_client)
+    client = _make_client(db_sessions, "user_cache")
+
+    def load():
+        response = client.get(path)
+        assert response.status_code == 200
+        return response.json()
+
+    def cache_logs():
+        return [record.getMessage() for record in caplog.records if record.name == cache.__name__]
+
+    baseline = load()
+    key, seconds, _ = redis_client.setex.call_args.args
+    assert key.startswith(f"analytics:{profile.id}:v1:{scope}:")
+    assert seconds == ttl
+    assert not cache_logs()
+
+    redis_client.setex.reset_mock()
+    assert load() == baseline
+    redis_client.setex.assert_not_called()
+    assert not cache_logs()
+
+    def metrics(response):
+        return {k: v for k, v in response.items() if k != "generated_at"}
+
+    entries[key] = b'{"private-cached-value":'
+    assert metrics(load()) == metrics(baseline)
+    assert redis_client.setex.call_args.args[:2] == (key, ttl)
+    assert cache_logs() == ["Analytics cache failure operation=get reason=invalid_cached_data"]
+
+    def unavailable(requested_key):
+        if requested_key == key:
+            raise ConnectionError("private-key redis://user:private-password@private-host")
+        return entries.get(requested_key)
+
+    caplog.clear()
+    redis_client.setex.reset_mock()
+    redis_client.get.side_effect = unavailable
+    assert metrics(load()) == metrics(baseline)
+    assert redis_client.setex.call_args.args[:2] == (key, ttl)
+    assert cache_logs() == ["Analytics cache failure operation=get reason=redis_error"]
+
+
 def test_cache_isolation_insights_fallback_dashboard_and_mcp_idor(db_sessions):
     with db_sessions() as db:
         p1, _, _ = _seed_candidate_bundle(db, "user_tenant_a", "a@example.com")
@@ -569,7 +627,7 @@ def test_cache_isolation_insights_fallback_dashboard_and_mcp_idor(db_sessions):
     client_a = _make_client(db_sessions, "user_tenant_a")
 
     # Deterministic Career Insights fallback when AI Gateway raises
-    with patch("packages.ai.src.hirest_ai.gateway.AIGateway.from_env", side_effect=RuntimeError("No key")):
+    with patch("hirest_ai.AIGateway.from_env", side_effect=RuntimeError("No key")):
         ins = client_a.post("/analytics/career-insights/refresh?window=30d").json()
         assert ins["ai_generated"] is False
         assert "unavailable:" in ins["provider_status"]

@@ -9,13 +9,16 @@ import { Card } from "./ui/card";
 import { Input, Select } from "./ui/input";
 import {
   jobDetailUrl,
-  jobsSearchUrl,
+  loadJobs,
   type JobDetail,
   type JobSearchResponse,
   type JobSummary,
   type MetadataJob,
 } from "@/lib/jobs";
 import { applicationsListUrl } from "@/features/applications/api/client";
+import { requestErrorMessage } from "@/lib/request-error";
+
+type JobSource = "catalog" | "jobspy" | "remote_feeds";
 
 const REGIONS = [
   { value: "", label: "All regions" },
@@ -69,12 +72,14 @@ function MetadataJobCard({ job }: { job: MetadataJob }) {
 
 export function JobDiscovery({
   initial,
+  initialError,
   jobs,
   panel,
   total,
   empty,
 }: {
   initial?: JobSearchResponse;
+  initialError?: string;
   jobs?: JobSearchResponse["items"];
   panel?: ReactNode;
   total?: number;
@@ -88,8 +93,11 @@ export function JobDiscovery({
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState("");
   const [remoteType, setRemoteType] = useState("");
-  const [source, setSource] = useState<"catalog" | "jobspy" | "remote_feeds">("catalog");
+  const [source, setSource] = useState<JobSource>("catalog");
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<{ message: string; page: number; source: JobSource } | null>(
+    initialError ? { message: initialError, page: 1, source: "catalog" } : null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<JobDetail | MetadataJob | null>(null);
   const [applicationBusy, setApplicationBusy] = useState(false);
@@ -99,22 +107,23 @@ export function JobDiscovery({
     setError(null);
     try {
       const token = await getToken();
-      const res = await fetch(
-        jobsSearchUrl({
-          q: query.trim() || undefined,
-          region: region || undefined,
-          remote_type: remoteType || undefined,
-          source: nextSource !== "catalog" ? nextSource : undefined,
-          page,
-        }),
-        { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
-      );
-      if (!res.ok) throw new Error("Search failed.");
-      setData(await res.json());
+      const result = await loadJobs(token, {
+        q: query.trim() || undefined,
+        region: region || undefined,
+        remote_type: remoteType || undefined,
+        source: nextSource !== "catalog" ? nextSource : undefined,
+        page,
+      });
+      setData(result);
       setSource(nextSource);
       setSelected(null);
-    } catch {
-      setError("Could not load jobs right now. Please try again.");
+      setSearchError(null);
+    } catch (error) {
+      setSearchError({
+        message: requestErrorMessage(error, "Could not load jobs right now. Please try again."),
+        page,
+        source: nextSource,
+      });
     } finally {
       setLoading(false);
     }
@@ -213,7 +222,7 @@ export function JobDiscovery({
         </Select>
         <div className="sm:col-span-4 flex items-center justify-between">
           <span className="text-sm text-muted-foreground">
-            {data.total} {source === "catalog" ? "verified " : ""}{data.total === 1 ? "opening" : "openings"}
+            {!searchError && !loading && <>{data.total} {source === "catalog" ? "verified " : ""}{data.total === 1 ? "opening" : "openings"}</>}
           </span>
           <Button type="submit" disabled={loading}>
             {loading ? "Searching..." : "Search jobs"}
@@ -227,7 +236,16 @@ export function JobDiscovery({
         </p>
       )}
 
-      <div className="space-y-3">
+      {searchError && (
+        <div role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">
+          <p>{searchError.message}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" disabled={loading}
+            onClick={() => void runSearch(searchError.page, searchError.source)}>
+            Retry jobs
+          </Button>
+        </div>
+      )}
+      {!searchError && !(loading && data.items.length === 0) && <div className="space-y-3">
         {data.items.length === 0 ? (source === "catalog" ? empty : null) ?? (
           <p className="rounded-lg border border-border p-6 text-center text-sm text-muted-foreground">
             {source === "jobspy"
@@ -288,8 +306,8 @@ export function JobDiscovery({
             </Card>
           ))
         )}
-      </div>
-      {(data.page > 1 || data.total > data.page * data.page_size) && (
+      </div>}
+      {!searchError && (data.page > 1 || data.total > data.page * data.page_size) && (
         <nav aria-label="Job result pages" className="flex justify-between gap-2">
           <Button type="button" size="sm" variant="outline"
             disabled={loading || data.page <= 1} onClick={() => void runSearch(data.page - 1)}>
@@ -303,7 +321,7 @@ export function JobDiscovery({
         </nav>
       )}
 
-      {selected && ("metadata_only" in selected ? <MetadataJobCard job={selected} /> : (
+      {!searchError && selected && ("metadata_only" in selected ? <MetadataJobCard job={selected} /> : (
         <section className="rounded-lg border border-border bg-card p-5 space-y-4">
           <div className="flex items-start justify-between gap-4">
             <div>
