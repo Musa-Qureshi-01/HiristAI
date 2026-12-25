@@ -1,6 +1,13 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import {useRef} from "react";
+import Link from "next/link";
+import {useSearchParams} from "next/navigation";
+import {workspaceLink} from "@/config/workspaces";
+import {changeQuery} from "@/lib/use-workspace-state";
+import {MailNavigation,MailCategory} from "@/features/responses/components/mail-filters";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import { AlertCircle, CheckCircle2, Link2, Unlink } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -36,41 +43,29 @@ type ResponseItem = {
 type AppOption = { id: string; job_title: string; company_name: string };
 
 export function ResponsesWorkspace() {
-  const { getToken } = useAuth();
+  const {authFetch,problem,setProblem}=useWorkspaceApi();
   const [items, setItems] = useState<ResponseItem[]>([]);
   const [apps, setApps] = useState<AppOption[]>([]);
-  const [filterReview, setFilterReview] = useState<"all" | "review">("all");
+  const params=useSearchParams();const filterReview=params.get("queue")==="review"?"review":"all";const category=params.get("category")??"";
+ const [loading,setLoading]=useState(true);const latest=useRef(0);
   const [selectedApp, setSelectedApp] = useState<Record<string, string>>({});
   const [statusMsg, setStatusMsg] = useState("");
 
-  const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getToken();
-      return fetch(url, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-    },
-    [getToken],
-  );
+
 
   const loadAll = useCallback(async () => {
-    const [rRes, aRes] = await Promise.all([
-      authFetch(responsesListUrl(filterReview === "review" ? true : undefined)),
+    const key=++latest.current;setLoading(true);setProblem("");const [rRes, aRes] = await Promise.all([
+      authFetch(responsesListUrl(filterReview === "review" ? true : undefined,category)),
       authFetch(applicationsListUrl()),
     ]);
     if (rRes.ok) {
       const data = await rRes.json();
-      setItems(data.items ?? []);
+      if(key===latest.current)setItems(data.items ?? []);
     }
     if (aRes.ok) {
       setApps(await aRes.json());
     }
-  }, [authFetch, filterReview]);
+  if(key===latest.current)setLoading(false)}, [authFetch,filterReview,category,setProblem]);
 
   useEffect(() => {
     void loadAll();
@@ -110,27 +105,26 @@ export function ResponsesWorkspace() {
 
   return (
     <div className="space-y-6">
+<MailNavigation current="responses"/><RequestNotice message={problem} dismiss={()=>setProblem("")}/>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
-            TASK-09A · Response Intelligence
+            Response Intelligence
           </p>
           <h1 className="mt-1 font-display text-3xl text-foreground">
-            Classified Employer Responses &amp; Review Queue
+            Employer responses
           </h1>
         </div>
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant={filterReview === "all" ? "default" : "outline"}
-            onClick={() => setFilterReview("all")}
+        <div className="flex flex-wrap gap-2">
+          <MailCategory value={category}/><Button size="sm" variant={filterReview === "all" ? "default" : "outline"}
+            onClick={() => changeQuery({queue:"all"})}
           >
             All Responses
           </Button>
           <Button
             size="sm"
             variant={filterReview === "review" ? "default" : "outline"}
-            onClick={() => setFilterReview("review")}
+            onClick={() => changeQuery({queue:"review"})}
           >
             Needs Review
           </Button>
@@ -144,24 +138,24 @@ export function ResponsesWorkspace() {
       )}
 
       <div className="space-y-4">
-        {items.length === 0 ? (
+        {loading?<p role="status">Loading responses…</p>:problem&&!items.length?null:items.length === 0 ? (
           <div className="rounded-2xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-            No classified employer responses yet.
+            {filterReview==="review"?"No responses need review in this view.":"No responses in this view."}
           </div>
         ) : (
           items.map((item) => (
             <div key={item.id} className="rounded-2xl border border-border bg-card p-5 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
-                      {item.category}
+                      {item.category.replaceAll("_"," ")}
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {Math.round(item.confidence * 100)}% confidence · {item.classification_source}
                     </span>
                   </div>
-                  <h2 className="mt-1 font-medium text-foreground">{item.subject}</h2>
+                  <h2 className="mt-1 font-medium text-foreground"><Link className="underline" href={workspaceLink("inbox",{message:item.message_id})}>{item.subject}</Link></h2>{item.linked_application_id&&<Link className="text-sm underline" href={workspaceLink("applications",{application:item.linked_application_id})}>Open application</Link>}
                   <p className="text-xs text-muted-foreground">
                     {item.employer_name || item.sender_email} · {new Date(item.received_at).toLocaleString()}
                   </p>

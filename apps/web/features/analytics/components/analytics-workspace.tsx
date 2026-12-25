@@ -1,5 +1,9 @@
 "use client";
 
+import {useSearchParams} from "next/navigation";
+import {changeQuery} from "@/lib/use-workspace-state";
+import {routes} from "@/config/workspaces";
+import {useRef} from "react";
 import { useAuth } from "@clerk/nextjs";
 import {
   AlertCircle,
@@ -69,14 +73,12 @@ function formatRate(metric: {
 
 export function AnalyticsWorkspace() {
   const { getToken } = useAuth();
-  const [tab, setTab] = useState<TabId>("overview");
-  const [windowVal, setWindowVal] = useState<AnalyticsWindow>("30d");
-  const [sourceFilter, setSourceFilter] = useState("");
-  const [employerFilter, setEmployerFilter] = useState("");
-  const [roleFilter, setRoleFilter] = useState("");
-  const [outcomeFilter, setOutcomeFilter] = useState("");
-
-  const [loading, setLoading] = useState(true);
+  const params=useSearchParams();
+ const latest=useRef(0);
+ const tab=TABS.find(t=>t.id===params.get("tab"))?.id??"overview";
+ const windowVal=WINDOWS.find(w=>w.id===params.get("window"))?.id??"30d";
+ const sourceFilter=params.get("source")??"",employerFilter=params.get("employer")??"",roleFilter=params.get("role")??"",outcomeFilter=params.get("outcome")??"";
+ const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshingInsights, setRefreshingInsights] = useState(false);
 
@@ -102,86 +104,33 @@ export function AnalyticsWorkspace() {
     [windowVal, sourceFilter, employerFilter, roleFilter, outcomeFilter],
   );
 
-  const fetchAll = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const token = await getToken();
-      if (!token) throw new Error("Sign in required.");
-      const headers = { Authorization: `Bearer ${token}` };
-
-      const [
-        ovRes,
-        fnRes,
-        actRes,
-        rspRes,
-        srcRes,
-        rolRes,
-        empRes,
-        rsmRes,
-        sklRes,
-        insRes,
-      ] = await Promise.all([
-        fetch(analyticsOverviewUrl(filters), { headers, cache: "no-store" }),
-        fetch(applicationFunnelUrl(filters), { headers, cache: "no-store" }),
-        fetch(applicationActivityUrl(filters), { headers, cache: "no-store" }),
-        fetch(responseStatisticsUrl(filters), { headers, cache: "no-store" }),
-        fetch(sourcePerformanceUrl(filters), { headers, cache: "no-store" }),
-        fetch(rolePerformanceUrl(filters), { headers, cache: "no-store" }),
-        fetch(employerPerformanceUrl(filters), { headers, cache: "no-store" }),
-        fetch(resumePerformanceUrl(filters), { headers, cache: "no-store" }),
-        fetch(skillInsightsUrl(), { headers, cache: "no-store" }),
-        fetch(careerInsightsUrl(filters), { headers, cache: "no-store" }),
-      ]);
-
-      if (!ovRes.ok) {
-        throw new Error(`Analytics request failed (${ovRes.status}).`);
-      }
-
-      const [
-        ovData,
-        fnData,
-        actData,
-        rspData,
-        srcData,
-        rolData,
-        empData,
-        rsmData,
-        sklData,
-        insData,
-      ] = await Promise.all([
-        ovRes.json(),
-        fnRes.ok ? fnRes.json() : null,
-        actRes.ok ? actRes.json() : null,
-        rspRes.ok ? rspRes.json() : null,
-        srcRes.ok ? srcRes.json() : null,
-        rolRes.ok ? rolRes.json() : null,
-        empRes.ok ? empRes.json() : null,
-        rsmRes.ok ? rsmRes.json() : null,
-        sklRes.ok ? sklRes.json() : null,
-        insRes.ok ? insRes.json() : null,
-      ]);
-
-      setOverview(ovData);
-      setFunnel(fnData);
-      setActivity(actData);
-      setResponses(rspData);
-      setSources(srcData);
-      setRoles(rolData);
-      setEmployers(empData);
-      setResumes(rsmData);
-      setSkills(sklData);
-      setInsights(insData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load career analytics.");
-    } finally {
-      setLoading(false);
-    }
-  }, [filters, getToken]);
-
-  useEffect(() => {
-    void fetchAll();
-  }, [fetchAll]);
+  useEffect(()=>{
+ const key=++latest.current;
+ const controller=new AbortController();
+ async function load(){
+ setLoading(true);setError(null);
+ try{
+ const token=await getToken();
+ if(!token)throw new Error("Sign in required.");
+ const read=async <T,>(url:string,save:(data:T)=>void)=>{
+ const res=await fetch(url,{headers:{Authorization:"Bearer "+token},cache:"no-store",signal:controller.signal});
+ if(!res.ok)throw new Error("Couldn’t load this report ("+res.status+"). Try again shortly.");
+ const data=await res.json();if(key===latest.current)save(data)
+ };
+ const tasks=[read<AnalyticsOverviewResponse>(analyticsOverviewUrl(filters),setOverview)];
+ if(tab==="overview"||tab==="applications")tasks.push(read<ApplicationFunnelResponse>(applicationFunnelUrl(filters),setFunnel));
+ if(tab==="overview")tasks.push(read<ApplicationActivityResponse>(applicationActivityUrl(filters),setActivity));
+ if(tab==="applications")tasks.push(read<ResponseStatisticsResponse>(responseStatisticsUrl(filters),setResponses));
+ if(tab==="sources")tasks.push(read<DimensionPerformanceResponse>(sourcePerformanceUrl(filters),setSources),read<DimensionPerformanceResponse>(rolePerformanceUrl(filters),setRoles),read<DimensionPerformanceResponse>(employerPerformanceUrl(filters),setEmployers));
+ if(tab==="resumes")tasks.push(read<ResumePerformanceResponse>(resumePerformanceUrl(filters),setResumes));
+ if(tab==="skills")tasks.push(read<SkillInsightsResponse>(skillInsightsUrl(),setSkills),read<CareerInsightsResponse>(careerInsightsUrl(filters),setInsights));
+ await Promise.all(tasks);
+ }catch(err){if(key===latest.current)setError(err instanceof Error?err.message:"Unable to load analytics.")}
+ finally{if(key===latest.current)setLoading(false)}
+ }
+ setLoading(true);const t=setTimeout(()=>void load(),350);
+ return ()=>{clearTimeout(t);latest.current++;controller.abort()}
+ },[getToken,filters,tab]);
 
   const handleRefreshInsights = async () => {
     setRefreshingInsights(true);
@@ -206,7 +155,7 @@ export function AnalyticsWorkspace() {
     const res = await fetch(analyticsExportUrl(exportType, filters), {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) return;
+    if(!res.ok){setError("Export failed. Try again shortly.");return}
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -219,9 +168,9 @@ export function AnalyticsWorkspace() {
   const activityChartOption = useMemo(() => {
     const buckets = activity?.buckets ?? [];
     return {
-      tooltip: { trigger: "axis" },
-      legend: { data: ["Applications", "Responses", "Interviews"], bottom: 0 },
-      grid: { left: 36, right: 16, top: 18, bottom: 42 },
+      tooltip: {confine:true,trigger: "axis" },
+      legend: {itemWidth:12,textStyle:{fontSize:11},data: ["Applications", "Responses", "Interviews"], bottom: 0 },
+      grid: { left: 36, right: 16, top: 18, bottom: 68 },
       xAxis: { type: "category", data: buckets.map((b) => b.date) },
       yAxis: { type: "value", minInterval: 1 },
       series: [
@@ -253,16 +202,15 @@ export function AnalyticsWorkspace() {
   const funnelChartOption = useMemo(() => {
     const stages = funnel?.stages ?? [];
     return {
-      tooltip: { trigger: "item" },
+      tooltip: {confine:true,trigger: "item" },
       series: [
         {
           type: "funnel",
-          left: "10%",
-          width: "80%",
+          left: "4%",width:"44%",
           top: 12,
           bottom: 12,
           sort: "none",
-          label: { show: true, formatter: "{b}: {c}" },
+          labelLine:{length:6},label: {show:true,position:"right",formatter:"{b} · {c}",fontSize:11,width:112,overflow:"break"},
           color: ["#28030F", "#531328", "#7A1F3D", "#A03B5A", "#C49316", "#2E6F40"],
           data: stages.map((s) => ({ name: s.label, value: s.count })),
         },
@@ -273,9 +221,9 @@ export function AnalyticsWorkspace() {
   const sourceChartOption = useMemo(() => {
     const items = (sources?.items ?? []).slice(0, 8);
     return {
-      tooltip: { trigger: "axis" },
-      legend: { data: ["Applications", "Responses", "Interviews"], bottom: 0 },
-      grid: { left: 48, right: 16, top: 18, bottom: 42 },
+      tooltip: {confine:true,trigger: "axis" },
+      legend: {itemWidth:12,textStyle:{fontSize:11},data: ["Applications", "Responses", "Interviews"], bottom: 0 },
+      grid: { left: 48, right: 16, top: 18, bottom: 68 },
       xAxis: { type: "category", data: items.map((i) => i.dimension_value) },
       yAxis: { type: "value", minInterval: 1 },
       series: [
@@ -290,7 +238,7 @@ export function AnalyticsWorkspace() {
     const buckets = responses?.distribution_buckets ?? {};
     const labels = Object.keys(buckets);
     return {
-      tooltip: { trigger: "axis" },
+      tooltip: {confine:true,trigger: "axis" },
       grid: { left: 40, right: 16, top: 18, bottom: 28 },
       xAxis: { type: "category", data: labels },
       yAxis: { type: "value", minInterval: 1 },
@@ -308,9 +256,9 @@ export function AnalyticsWorkspace() {
   const resumeChartOption = useMemo(() => {
     const items = (resumes?.items ?? []).slice(0, 8);
     return {
-      tooltip: { trigger: "axis" },
-      legend: { data: ["Applications", "Responses", "Interviews"], bottom: 0 },
-      grid: { left: 40, right: 16, top: 18, bottom: 42 },
+      tooltip: {confine:true,trigger: "axis" },
+      legend: {itemWidth:12,textStyle:{fontSize:11},data: ["Applications", "Responses", "Interviews"], bottom: 0 },
+      grid: { left: 40, right: 16, top: 18, bottom: 68 },
       xAxis: {
         type: "category",
         data: items.map((i) => `${i.resume_title} v${i.version_number}`),
@@ -327,7 +275,7 @@ export function AnalyticsWorkspace() {
   const skillDemandOption = useMemo(() => {
     const items = (skills?.top_requested_skills ?? []).slice(0, 10);
     return {
-      tooltip: { trigger: "axis" },
+      tooltip: {confine:true,trigger: "axis" },
       grid: { left: 110, right: 20, top: 12, bottom: 24 },
       xAxis: { type: "value", minInterval: 1 },
       yAxis: {
@@ -348,7 +296,7 @@ export function AnalyticsWorkspace() {
   }, [skills]);
 
   return (
-    <main className="space-y-6 pb-16">
+    <div className="space-y-6 pb-16">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -356,49 +304,24 @@ export function AnalyticsWorkspace() {
           </p>
           <h1 className="heading-sub mt-1">Career Analytics</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Evidence-backed conversion metrics across your tracked applications, employer responses, resume versions, and skill coverage.
+            Track applications, responses and interview conversion.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleExport("applications")}
-          >
-            <Download className="mr-1.5 h-3.5 w-3.5" />
-            Export Applications CSV
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleExport("sources")}
-          >
-            <Download className="mr-1.5 h-3.5 w-3.5" />
-            Export Sources CSV
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleExport("resumes")}
-          >
-            <Download className="mr-1.5 h-3.5 w-3.5" />
-            Export Resumes CSV
-          </Button>
-        </div>
+        <details className="ws-panel text-sm"><summary className="cursor-pointer font-medium">Export reports</summary><div className="mt-2 flex flex-wrap gap-2">{(["applications","sources","resumes"] as const).map(kind=><Button key={kind} variant="outline" size="sm" onClick={()=>void handleExport(kind)}><Download aria-hidden/>{kind} CSV</Button>)}</div></details>
       </div>
 
       {/* Filters Bar */}
       <section
         aria-label="Analytics filters"
-        className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-card p-4"
+        className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-card p-4 md:flex md:flex-wrap md:items-end"
       >
-        <div className="flex flex-wrap gap-1.5">
+        <div className="col-span-full flex flex-wrap gap-1.5">
           {WINDOWS.map((w) => (
             <button
-              key={w.id}
+              key={w.id} aria-pressed={windowVal===w.id}
               type="button"
-              onClick={() => setWindowVal(w.id)}
+              onClick={() => changeQuery({window:w.id})}
               className={
                 windowVal === w.id
                   ? "rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
@@ -413,32 +336,32 @@ export function AnalyticsWorkspace() {
         <input
           type="text"
           value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.target.value)}
-          placeholder="Filter source (e.g. greenhouse)"
+          onChange={(e) => changeQuery({source:e.target.value},true)}
+          placeholder="Filter source"
           aria-label="Filter by source"
-          className="h-8 rounded-md border border-border bg-background px-2.5 text-xs"
+          className="h-8 w-full md:w-40 rounded-md border border-border bg-background px-2.5 text-xs"
         />
         <input
           type="text"
           value={employerFilter}
-          onChange={(e) => setEmployerFilter(e.target.value)}
+          onChange={(e) => changeQuery({employer:e.target.value},true)}
           placeholder="Filter employer"
           aria-label="Filter by employer"
-          className="h-8 rounded-md border border-border bg-background px-2.5 text-xs"
+          className="h-8 w-full md:w-40 rounded-md border border-border bg-background px-2.5 text-xs"
         />
         <input
           type="text"
           value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value)}
+          onChange={(e) => changeQuery({role:e.target.value},true)}
           placeholder="Filter role title"
           aria-label="Filter by role"
-          className="h-8 rounded-md border border-border bg-background px-2.5 text-xs"
+          className="h-8 w-full md:w-40 rounded-md border border-border bg-background px-2.5 text-xs"
         />
         <select
           value={outcomeFilter}
-          onChange={(e) => setOutcomeFilter(e.target.value)}
+          onChange={(e) => changeQuery({outcome:e.target.value},true)}
           aria-label="Filter by outcome stage"
-          className="h-8 rounded-md border border-border bg-background px-2.5 text-xs"
+          className="h-8 w-full md:w-40 rounded-md border border-border bg-background px-2.5 text-xs"
         >
           <option value="">All outcome stages</option>
           <option value="APPLIED">Applied</option>
@@ -452,14 +375,14 @@ export function AnalyticsWorkspace() {
       </section>
 
       {/* Sub-tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2" role="tablist">
+      <div className="flex flex-wrap gap-2 border-b border-border pb-2" role="group" aria-label="Reports">
         {TABS.map((t) => (
           <button
             key={t.id}
-            role="tab"
+            
             type="button"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
+            aria-pressed={tab === t.id}
+            onClick={() => changeQuery({tab:t.id})}
             className={
               tab === t.id
                 ? "rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground"
@@ -478,27 +401,27 @@ export function AnalyticsWorkspace() {
         </div>
       )}
 
-      {loading && !overview ? (
+      {loading ? (
         <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
           Loading verified career analytics…
         </div>
       ) : null}
 
-      {overview && overview.total_tracked_applications === 0 && (
+      {!loading&&!error&&<>{overview && overview.total_tracked_applications === 0 && (
         <div className="rounded-xl border border-border bg-card p-6">
           <div className="flex items-start gap-3">
             <BarChart3 className="mt-0.5 h-5 w-5 text-primary" />
             <div className="space-y-1.5">
               <h2 className="text-base font-semibold">No tracked applications in this window yet</h2>
               <p className="text-sm text-muted-foreground">
-                We never fabricate placeholder charts. Submit or log applications in the Tracker or apply to matched jobs to populate real funnel and response metrics.
+                Try a wider date range or track an application to see funnel and response metrics.
               </p>
               <div className="pt-2 flex gap-2">
                 <Button size="sm" asChild>
-                  <Link href="/jobs">Browse matched jobs</Link>
+                  <Link href={routes.matches}>Browse matched jobs</Link>
                 </Button>
                 <Button variant="outline" size="sm" asChild>
-                  <Link href="/tracker">Open Application Tracker</Link>
+                  <Link href={routes.tracker}>Open Application Tracker</Link>
                 </Button>
               </div>
             </div>
@@ -725,7 +648,7 @@ export function AnalyticsWorkspace() {
                     <div className="pt-1 flex items-center justify-between gap-2">
                       <span className="text-xs text-foreground">{card.suggested_action}</span>
                       <Link
-                        href={card.action_url || "/tracker"}
+                        href={card.action_url || routes.tracker}
                         className="shrink-0 text-xs font-semibold text-primary underline underline-offset-4"
                       >
                         Open
@@ -738,7 +661,7 @@ export function AnalyticsWorkspace() {
           </div>
         </section>
       )}
-    </main>
+    </>}</div>
   );
 }
 

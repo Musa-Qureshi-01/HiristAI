@@ -1,6 +1,9 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import Link from "next/link";
+import {routes,workspaceLink} from "@/config/workspaces";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import { AlertTriangle, ArrowLeft, Calendar, FileText, Mail } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -8,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { trackerDetailUrl, trackerNotesUrl, trackerTransitionUrl } from "../api/client";
 import { RECRUITMENT_STAGES } from "./tracker-workspace";
 
-type DetailData = {
+type DetailData = {application_id:string|null;
   id: string;
   company_name: string;
   job_title: string;
@@ -26,25 +29,12 @@ type DetailData = {
 };
 
 export function TrackerDetailWorkspace({ trackingId }: { trackingId: string }) {
-  const { getToken } = useAuth();
+  const {authFetch,problem,setProblem}=useWorkspaceApi();
   const [detail, setDetail] = useState<DetailData | null>(null);
   const [noteText, setNoteText] = useState("");
   const [msg, setMsg] = useState("");
 
-  const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getToken();
-      return fetch(url, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-    },
-    [getToken],
-  );
+
 
   const load = useCallback(async () => {
     const res = await authFetch(trackerDetailUrl(trackingId));
@@ -80,17 +70,18 @@ export function TrackerDetailWorkspace({ trackingId }: { trackingId: string }) {
     }
   }
 
-  if (!detail) {
+  if (!detail&&problem)return <div role="alert" className="ws-panel">{problem} <Link className="underline" href={routes.tracker}>Return to tracker</Link></div>;if(!detail){
     return <div className="py-10 text-sm text-muted-foreground">Loading application details...</div>;
   }
 
   return (
     <div className="space-y-6">
+<RequestNotice message={problem} dismiss={()=>setProblem("")}/>
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
-          <a href="/tracker" className="inline-flex items-center gap-1 text-xs text-primary underline">
+          <Link href={routes.tracker} className="inline-flex items-center gap-1 text-xs text-primary underline">
             <ArrowLeft className="h-3.5 w-3.5" /> Back to Tracker
-          </a>
+          </Link>
           <h1 className="mt-1 font-display text-3xl text-foreground">
             {detail.company_name} — {detail.job_title}
           </h1>
@@ -110,7 +101,8 @@ export function TrackerDetailWorkspace({ trackingId }: { trackingId: string }) {
         </select>
       </div>
 
-      {detail.is_uncertain_submission && (
+      <nav className="flex flex-wrap gap-4 text-sm underline" aria-label="Related activity">{detail.application_id&&<Link href={workspaceLink("applications",{application:detail.application_id})}>Application</Link>}<Link href={workspaceLink("interviews",{tracking:trackingId})}>Schedule interview</Link><Link href={workspaceLink("followups",{tracking:trackingId})}>Follow-ups</Link><Link href={routes.responses}>Review responses</Link></nav>
+ {detail.is_uncertain_submission && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900">
           <AlertTriangle className="h-4 w-4" />
           This application had an unconfirmed submission (`SUBMISSION_UNCERTAIN`). Confirm externally before relying on it.

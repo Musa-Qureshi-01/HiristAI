@@ -1,6 +1,11 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import {useUnsavedChanges} from "@/lib/use-workspace-state";
+import Link from "next/link";
+import {workspaceLink,routes} from "@/config/workspaces";
+import {useJobSelection} from "@/lib/use-job-selection";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -14,7 +19,6 @@ import {
   exportResumeUrl,
   importMasterResumeUrl,
   patchSuggestionUrl,
-  recommendationsForTailorUrl,
   restoreVersionUrl,
   resumeDetailUrl,
   resumesListUrl,
@@ -35,13 +39,12 @@ import type {
 } from "../types";
 
 export function ResumeStudio() {
-  const { getToken } = useAuth();
+  const {authFetch,problem,setProblem}=useWorkspaceApi();
   const [resumes, setResumes] = useState<ResumeListItem[]>([]);
   const [templates, setTemplates] = useState<ResumeTemplateItem[]>([]);
   const [active, setActive] = useState<ResumeDetail | null>(null);
   const [versions, setVersions] = useState<ResumeVersion[]>([]);
-  const [jobs, setJobs] = useState<{ job_id: string; title: string; company_name: string }[]>([]);
-  const [selectedJobId, setSelectedJobId] = useState("");
+  const {jobs,selectedJobId,setSelectedJobId}=useJobSelection(authFetch);
   const [tailorRun, setTailorRun] = useState<TailoringRun | null>(null);
   const [assessment, setAssessment] = useState<AssessmentResult | null>(null);
   const [artifact, setArtifact] = useState<DocumentArtifact | null>(null);
@@ -52,44 +55,35 @@ export function ResumeStudio() {
   const [busy, setBusy] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getToken();
-      const headers = new Headers(init?.headers);
-      if (token) headers.set("Authorization", `Bearer ${token}`);
-      if (init?.body && !headers.has("Content-Type")) {
-        headers.set("Content-Type", "application/json");
-      }
-      return fetch(url, { ...init, headers });
-    },
-    [getToken],
-  );
 
-  const loadLibrary = useCallback(async () => {
-    const [rRes, tRes, jRes] = await Promise.all([
+
+  const [failed,setFailed]=useState(false);
+ const [letterDirty,setLetterDirty]=useState(false);
+ const [loading,setLoading]=useState(true);
+ useUnsavedChanges(dirty||letterDirty);
+ function switchDocument(doc:ResumeDetail){
+ setActive(doc);setUndoStack([]);setRedoStack([]);setVersions([]);setTailorRun(null);setAssessment(null);setArtifact(null);setCoverLetter(null);setStatusMsg(null);
+ }
+ const loadLibrary = useCallback(async (initial=false) => {
+    const [rRes, tRes] = await Promise.all([
       authFetch(resumesListUrl()),
       authFetch(resumeTemplatesUrl()),
-      authFetch(recommendationsForTailorUrl()),
+
     ]);
     if (rRes.ok) {
       const list = (await rRes.json()) as ResumeListItem[];
       setResumes(list);
-      if (list[0] && !active) {
+      if (list[0] && initial) {
         const dRes = await authFetch(resumeDetailUrl(list[0].id));
-        if (dRes.ok) setActive(await dRes.json());
+        if(dRes.ok){const doc=await dRes.json();setActive(prev=>prev??doc)}
       }
     }
     if (tRes.ok) setTemplates(await tRes.json());
-    if (jRes.ok) {
-      const feed = await jRes.json();
-      const items = (feed.items ?? []) as { job_id: string; title: string; company_name: string }[];
-      setJobs(items);
-      if (items[0] && !selectedJobId) setSelectedJobId(items[0].job_id);
-    }
-  }, [active, authFetch, selectedJobId]);
+
+  }, [authFetch]);
 
   useEffect(() => {
-    void loadLibrary();
+    void loadLibrary(true).finally(()=>setLoading(false));
   }, [loadLibrary]);
 
   const loadVersions = useCallback(
@@ -105,14 +99,8 @@ export function ResumeStudio() {
   }, [active?.id, loadVersions]);
 
   async function selectResume(id: string) {
-    const res = await authFetch(resumeDetailUrl(id));
-    if (res.ok) {
-      setActive(await res.json());
-      setUndoStack([]);
-      setRedoStack([]);
-      setTailorRun(null);
-      setAssessment(null);
-    }
+    setBusy("select");
+ const res=await authFetch(resumeDetailUrl(id));if(res.ok)switchDocument(await res.json());setBusy(null);
   }
 
   async function handleImportMaster() {
@@ -121,7 +109,7 @@ export function ResumeStudio() {
     const res = await authFetch(importMasterResumeUrl(), { method: "POST" });
     if (res.ok) {
       const created = (await res.json()) as ResumeDetail;
-      setActive(created);
+      switchDocument(created);
       await loadLibrary();
       setStatusMsg("Imported Master Resume from parsed candidate evidence.");
     } else {
@@ -137,7 +125,7 @@ export function ResumeStudio() {
       body: JSON.stringify({ title: "New Tailored Resume", is_master: false, template_id: "onyx" }),
     });
     if (res.ok) {
-      setActive(await res.json());
+      switchDocument(await res.json());
       await loadLibrary();
     }
     setBusy(null);
@@ -148,7 +136,7 @@ export function ResumeStudio() {
     extra?: { template_id?: string; locked_sections?: string[]; title?: string },
   ) {
     if (!active) return;
-    setBusy("save");
+    setBusy("save");setProblem("");
     const res = await authFetch(resumeDetailUrl(active.id), {
       method: "PATCH",
       body: JSON.stringify({
@@ -161,12 +149,11 @@ export function ResumeStudio() {
     });
     if (res.ok) {
       const updated = (await res.json()) as ResumeDetail;
-      setActive(updated);
+      setActive(updated);setDirty(false);setFailed(false);setAssessment(null);setTailorRun(null);
       await loadVersions(updated.id);
       setStatusMsg(`Saved v${updated.current_version?.version_number ?? ""}`);
-    } else if (res.status === 409) {
-      setStatusMsg("Concurrent edit detected; reloaded latest version.");
-      await selectResume(active.id);
+    } else {
+ setFailed(true);setStatusMsg(res.status===409?"Another version was saved. Copy your edits before reloading to compare changes.":"Changes couldn't be saved. Retry with Save version.");
     }
     setBusy(null);
   }
@@ -186,13 +173,12 @@ export function ResumeStudio() {
   }
 
   useEffect(() => {
-    if (!dirty || !active?.current_version || busy !== null) return;
+    if (failed || !dirty || !active?.current_version || busy !== null) return;
     const t = setTimeout(() => {
-      setDirty(false);
       void savePatch(active.current_version!.content_json);
     }, 1500);
     return () => clearTimeout(t);
-  }, [dirty, active, busy]);
+  }, [dirty, active, busy,failed]);
 
   async function handleUndo() {
     if (!active?.current_version || undoStack.length === 0) return;
@@ -321,7 +307,7 @@ export function ResumeStudio() {
       method: "PATCH",
       body: JSON.stringify({ body_text: coverLetter.body_text, approve }),
     });
-    if (res.ok) setCoverLetter(await res.json());
+    if (res.ok){setCoverLetter(await res.json());setLetterDirty(false)}
     setBusy(null);
   }
 
@@ -350,25 +336,26 @@ export function ResumeStudio() {
 
   return (
     <div className="space-y-6">
+<RequestNotice message={problem} dismiss={()=>setProblem("")}/>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5">
         <div>
-          <h2 className="text-xl font-semibold text-foreground">Resume &amp; Document Studio</h2>
+          <h1>Résumé studio</h1>
           <p className="text-sm text-muted-foreground">
-            Grounded editing, Reactive Resume templates, ATS alignment checks, cover letters, and PDF/DOCX export.
+            <Link className="underline" href={routes.profile}>Review your profile</Link> before importing. Approve a version and export it to use it in applications.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={handleImportMaster} disabled={busy !== null}>
+          <Button variant="outline" size="sm" onClick={handleImportMaster} disabled={letterDirty||dirty||busy !== null}>
             {busy === "import" ? "Importing..." : "Import Master Resume"}
           </Button>
-          <Button size="sm" onClick={handleCreateBlank} disabled={busy !== null}>
+          <Button size="sm" onClick={handleCreateBlank} disabled={letterDirty||dirty||busy !== null}>
             + New Resume
           </Button>
         </div>
       </div>
 
       {statusMsg && (
-        <div className="rounded-xl border border-border bg-secondary/40 px-4 py-2 text-xs text-foreground">
+        <div role="status" className="rounded-xl border border-border bg-secondary/40 px-4 py-2 text-xs text-foreground">
           {statusMsg}
         </div>
       )}
@@ -380,7 +367,7 @@ export function ResumeStudio() {
             <button
               key={r.id}
               type="button"
-              onClick={() => void selectResume(r.id)}
+              disabled={!!busy||dirty||letterDirty||active?.id===r.id} aria-pressed={active?.id===r.id} onClick={() => void selectResume(r.id)}
               className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                 active?.id === r.id
                   ? "border-primary bg-primary text-primary-foreground"
@@ -399,31 +386,31 @@ export function ResumeStudio() {
           <div className="space-y-5 rounded-2xl border border-border bg-card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={handleUndo} disabled={undoStack.length === 0}>
+                <Button variant="outline" size="sm" onClick={handleUndo} disabled={dirty||!!busy||undoStack.length === 0}>
                   Undo
                 </Button>
-                <Button variant="outline" size="sm" onClick={handleRedo} disabled={redoStack.length === 0}>
+                <Button variant="outline" size="sm" onClick={handleRedo} disabled={dirty||!!busy||redoStack.length === 0}>
                   Redo
                 </Button>
                 <Button
                   size="sm"
                   onClick={() => void savePatch(content)}
-                  disabled={busy === "save"}
+                  disabled={!!busy}
                 >
                   {busy === "save" ? "Saving..." : "Save version"}
                 </Button>
               </div>
               <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => void handleExport("pdf")} disabled={busy !== null}>
+                <Button variant="outline" size="sm" onClick={() => void handleExport("pdf")} disabled={dirty||busy !== null}>
                   Export PDF
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => void handleExport("docx")} disabled={busy !== null}>
+                <Button variant="outline" size="sm" onClick={() => void handleExport("docx")} disabled={dirty||busy !== null}>
                   Export DOCX
                 </Button>
               </div>
             </div>
 
-            {/* Template & Locked Sections */}
+            <fieldset className="min-w-0 space-y-4" disabled={!!busy}>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-muted-foreground">
                 Template
@@ -614,7 +601,7 @@ export function ResumeStudio() {
               />
             </label>
 
-            {/* Tailor & Assess Controls */}
+            </fieldset>{selectedJobId&&!dirty&&!letterDirty&&<Link className="text-sm font-medium underline" href={workspaceLink("applications",{job:selectedJobId,resume:active.id})}>Continue to application preparation →</Link>}
             <div className="space-y-3 rounded-xl border border-border bg-background/60 p-3.5">
               <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 AI Tailoring &amp; ATS Alignment
@@ -624,7 +611,7 @@ export function ResumeStudio() {
                   aria-label="Target job"
                   className="min-w-[200px] flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
                   value={selectedJobId}
-                  onChange={(e) => setSelectedJobId(e.target.value)}
+                  disabled={!!busy||letterDirty} onChange={(e)=>{setSelectedJobId(e.target.value);setTailorRun(null);setAssessment(null);setCoverLetter(null)}}
                 >
                   <option value="">Select a recommended job...</option>
                   {jobs.map((j) => (
@@ -633,26 +620,26 @@ export function ResumeStudio() {
                     </option>
                   ))}
                 </select>
-                <Button size="sm" onClick={handleTailor} disabled={!selectedJobId || busy !== null}>
+                <Button size="sm" onClick={handleTailor} disabled={dirty||!selectedJobId || busy !== null}>
                   {busy === "tailor" ? "Tailoring..." : "Tailor Resume"}
                 </Button>
-                <Button variant="outline" size="sm" onClick={handleAssess} disabled={busy !== null}>
+                <Button variant="outline" size="sm" onClick={handleAssess} disabled={dirty||busy !== null}>
                   Run ATS Check
                 </Button>
-                <Button variant="outline" size="sm" onClick={handleCoverLetter} disabled={busy !== null}>
+                <Button variant="outline" size="sm" onClick={handleCoverLetter} disabled={letterDirty||dirty||busy !== null}>
                   Cover Letter
                 </Button>
               </div>
             </div>
 
             {/* Tailoring Suggestions */}
-            {tailorRun && (
+            {tailorRun && !dirty && (
               <div className="space-y-3 rounded-xl border border-border p-3.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap gap-2 items-center justify-between">
                   <span className="text-xs font-semibold text-foreground">
                     Tailoring Suggestions ({tailorRun.suggestions.length})
                   </span>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="outline" onClick={() => void handleApplyTailoring(false)}>
                       Apply as Draft
                     </Button>
@@ -663,7 +650,7 @@ export function ResumeStudio() {
                 </div>
                 {tailorRun.suggestions.map((s) => (
                   <div key={s.id} className="space-y-2 rounded-lg border border-border bg-background p-3 text-xs">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap gap-2 items-center justify-between">
                       <span className="font-semibold uppercase text-foreground">{s.section_key}</span>
                       <span className="rounded bg-secondary px-2 py-0.5 text-[11px]">{s.status}</span>
                     </div>
@@ -674,7 +661,7 @@ export function ResumeStudio() {
                     <p className="text-muted-foreground">
                       {s.rationale} · Evidence: {s.evidence_refs.join(", ")}
                     </p>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" onClick={() => void handleSuggestionDecision(s.id, "accepted")}>
                         Accept
                       </Button>
@@ -690,7 +677,7 @@ export function ResumeStudio() {
             {/* ATS Assessment Breakdown */}
             {assessment && (
               <div className="space-y-2 rounded-xl border border-border p-3.5 text-xs">
-                <div className="flex items-center justify-between font-semibold text-foreground">
+                <div className="flex flex-wrap gap-2 items-center justify-between font-semibold text-foreground">
                   <span>ATS Content Alignment (Internal Estimate)</span>
                   <span>{Math.round(assessment.overall_alignment * 100)}%</span>
                 </div>
@@ -742,7 +729,7 @@ export function ResumeStudio() {
                     {(content.sections.experience.items as any[]).map((exp) => (
                       <div key={exp.id} className="text-xs">
                         <div className="font-semibold">{exp.position} · {exp.company}</div>
-                        <p className="mt-0.5 whitespace-pre-line text-neutral-700">{exp.description?.slice(0, 400)}</p>
+                        <p className="mt-0.5 whitespace-pre-line text-neutral-700">{exp.description}</p>
                       </div>
                     ))}
                   </div>
@@ -762,17 +749,17 @@ export function ResumeStudio() {
               <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Version History ({versions.length})
               </h4>
-              <div className="mt-2 space-y-2">
-                {versions.slice(0, 5).map((v) => (
-                  <div key={v.id} className="flex items-center justify-between text-xs">
+              <div className="mt-2 max-h-80 space-y-2 overflow-auto">
+                {versions.map((v) => (
+                  <div key={v.id} className="flex flex-wrap gap-2 items-center justify-between text-xs">
                     <span>
                       v{v.version_number} ({v.template_id}) {v.is_approved ? "✅ Approved" : "Draft"}
                     </span>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       {!v.is_approved && (
                         <button
                           type="button"
-                          className="underline"
+                          className="underline" disabled={dirty||!!busy||letterDirty}
                           onClick={async () => {
                             const r = await authFetch(approveVersionUrl(active.id, v.id), { method: "POST" });
                             if (r.ok) await loadVersions(active.id);
@@ -784,10 +771,10 @@ export function ResumeStudio() {
                       {v.id !== active.current_version_id && (
                         <button
                           type="button"
-                          className="underline"
+                          className="underline" disabled={dirty||!!busy||letterDirty}
                           onClick={async () => {
                             const r = await authFetch(restoreVersionUrl(active.id, v.id), { method: "POST" });
-                            if (r.ok) setActive(await r.json());
+                            if (r.ok){switchDocument(await r.json());await loadVersions(active.id)}
                           }}
                         >
                           Restore
@@ -802,17 +789,17 @@ export function ResumeStudio() {
             {/* Cover Letter Editor */}
             {coverLetter && (
               <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap gap-2 items-center justify-between">
                   <h4 className="text-sm font-semibold">{coverLetter.title}</h4>
                   <span className="text-xs text-muted-foreground">
                     v{coverLetter.version_number} {coverLetter.is_approved ? "✅ Approved" : ""}
                   </span>
                 </div>
                 <textarea
-                  rows={8}
+                  rows={8} aria-label="Cover letter" disabled={!!busy}
                   className="w-full rounded-lg border border-border bg-background p-2.5 text-xs"
                   value={coverLetter.body_text}
-                  onChange={(e) => setCoverLetter({ ...coverLetter, body_text: e.target.value })}
+                  onChange={(e) => {setLetterDirty(true);setCoverLetter({ ...coverLetter, is_approved:false, body_text: e.target.value })}}
                 />
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" onClick={() => void handleSaveCoverLetter(false)}>
@@ -821,7 +808,7 @@ export function ResumeStudio() {
                   <Button size="sm" onClick={() => void handleSaveCoverLetter(true)}>
                     Approve Letter
                   </Button>
-                  <Button size="sm" variant="outline" onClick={handleExportCoverLetter}>
+                  <Button size="sm" variant="outline" disabled={letterDirty||!!busy} onClick={handleExportCoverLetter}>
                     Export PDF
                   </Button>
                 </div>
@@ -831,7 +818,7 @@ export function ResumeStudio() {
         </div>
       ) : (
         <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-          No resumes yet. Click <strong>Import Master Resume</strong> to build one from your parsed résumé and verified evidence, or click <strong>+ New Resume</strong>.
+          {loading?"Loading library…":problem?"Library unavailable.":<>No résumés yet. Click <strong>Import Master Resume</strong> to build one from your parsed résumé and verified evidence, or click <strong>+ New Resume</strong>.</>}
         </div>
       )}
     </div>

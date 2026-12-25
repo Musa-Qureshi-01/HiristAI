@@ -1,6 +1,12 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import Link from "next/link";
+import {trackerLink} from "@/config/workspaces";
+import {useSearchParams} from "next/navigation";
+import {changeQuery} from "@/lib/use-workspace-state";
+import {useRef} from "react";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import {
   DndContext,
   DragEndEvent,
@@ -110,11 +116,11 @@ function KanbanCard({
           aria-label={`Move ${item.job_title} stage`}
           value={item.outcome_stage}
           onChange={(e) => onStageChange(item, e.target.value)}
-          className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+          className="ws-compact"
         >
           {RECRUITMENT_STAGES.map((st) => (
             <option key={st} value={st}>
-              {st}
+              {st.replaceAll("_"," ")}
             </option>
           ))}
         </select>
@@ -126,9 +132,9 @@ function KanbanCard({
           >
             Preview
           </button>
-          <a href={`/tracker/${item.id}`} className="text-[11px] font-medium text-foreground underline">
+          <Link href={trackerLink(item.id)} className="text-[11px] font-medium text-foreground underline">
             Open
-          </a>
+          </Link>
         </div>
       </div>
     </div>
@@ -155,7 +161,7 @@ function KanbanColumn({
       }`}
     >
       <div className="mb-3 flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wide text-foreground">{stage}</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-foreground">{stage.replaceAll("_"," ")}</span>
         <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium">
           {items.length}
         </span>
@@ -175,10 +181,14 @@ function KanbanColumn({
 }
 
 export function TrackerWorkspace() {
-  const { getToken } = useAuth();
+  const {authFetch,problem,setProblem}=useWorkspaceApi();
   const [items, setItems] = useState<TrackedApp[]>([]);
-  const [view, setView] = useState<"kanban" | "table">("kanban");
-  const [query, setQuery] = useState("");
+  const params=useSearchParams();
+ const view=params.get("view")==="table"?"table":"kanban";
+ const query=params.get("q")??"";
+ const stage=RECRUITMENT_STAGES.find(s=>s===params.get("stage"))??"";
+ const [loading,setLoading]=useState(true);
+ const latest=useRef(0);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [preview, setPreview] = useState<TrackedApp | null>(null);
   const [showAdd, setShowAdd] = useState(false);
@@ -190,31 +200,19 @@ export function TrackerWorkspace() {
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
-  const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getToken();
-      return fetch(url, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-    },
-    [getToken],
-  );
+
 
   const loadAll = useCallback(async () => {
-    const res = await authFetch(trackerListUrl({ q: query || undefined }));
+    const key=++latest.current;setLoading(true);setProblem("");
+ const res = await authFetch(trackerListUrl({stage,q: query || undefined }));
     if (res.ok) {
       const data = await res.json();
-      setItems(data.items ?? []);
+      if(key===latest.current)setItems(data.items ?? []);
     }
-  }, [authFetch, query]);
+  if(key===latest.current)setLoading(false)}, [authFetch, query,stage,setProblem]);
 
   useEffect(() => {
-    void loadAll();
+    const timer=setTimeout(()=>void loadAll(),250);return ()=>{clearTimeout(timer);latest.current++};
   }, [loadAll]);
 
   async function handleStageChange(item: TrackedApp, toStage: string) {
@@ -232,7 +230,7 @@ export function TrackerWorkspace() {
     }
     const updated = (await res.json()) as TrackedApp;
     setItems((cur) => cur.map((x) => (x.id === item.id ? updated : x)));
-    setStatusMsg(`Moved ${item.company_name} — ${item.job_title} to ${toStage}.`);
+    if(stage)await loadAll();setStatusMsg(`Moved ${item.company_name} — ${item.job_title} to ${toStage}.`);
   }
 
   function onDragEnd(event: DragEndEvent) {
@@ -283,9 +281,9 @@ export function TrackerWorkspace() {
         id: "actions",
         header: "Details",
         cell: ({ row }) => (
-          <a href={`/tracker/${row.original.id}`} className="text-primary underline">
+          <Link href={trackerLink(row.original.id)} className="text-primary underline">
             Open
-          </a>
+          </Link>
         ),
       },
     ],
@@ -301,39 +299,40 @@ export function TrackerWorkspace() {
     getSortedRowModel: getSortedRowModel(),
   });
 
-  const visibleStages = RECRUITMENT_STAGES.slice(0, 8);
+  const visibleStages = RECRUITMENT_STAGES.filter(s=>!stage||s===stage);
 
   return (
     <div className="space-y-6">
+<RequestNotice message={problem} dismiss={()=>setProblem("")}/>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
-            TASK-09B · Application Tracker
+            Application Tracker
           </p>
           <h1 className="mt-1 font-display text-3xl text-foreground">Recruitment Pipeline</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+          <select aria-label="Filter by recruitment stage" className="ws-field" value={stage} onChange={e=>changeQuery({stage:e.target.value})}><option value="">All stages</option>{RECRUITMENT_STAGES.map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select><div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <input
               aria-label="Search tracked applications"
               placeholder="Filter employer or role..."
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => changeQuery({q:e.target.value},true)}
               className="rounded-lg border border-border bg-card py-1.5 pl-8 pr-3 text-xs"
             />
           </div>
           <Button
             size="sm"
             variant={view === "kanban" ? "default" : "outline"}
-            onClick={() => setView("kanban")}
+            onClick={() => changeQuery({view:"kanban"})}
           >
             <Kanban className="mr-1.5 h-3.5 w-3.5" /> Kanban
           </Button>
           <Button
             size="sm"
             variant={view === "table" ? "default" : "outline"}
-            onClick={() => setView("table")}
+            onClick={() => changeQuery({view:"table"})}
           >
             <Table2 className="mr-1.5 h-3.5 w-3.5" /> Table
           </Button>
@@ -356,26 +355,26 @@ export function TrackerWorkspace() {
         >
           <input
             required
-            placeholder="Employer name *"
+            aria-label="Employer name" placeholder="Employer name *"
             value={extCompany}
             onChange={(e) => setExtCompany(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-xs"
           />
           <input
             required
-            placeholder="Job title *"
+            aria-label="Job title" placeholder="Job title *"
             value={extTitle}
             onChange={(e) => setExtTitle(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-xs"
           />
           <input
-            placeholder="Original job URL (optional)"
+            aria-label="Original job URL" placeholder="Original job URL (optional)"
             value={extUrl}
             onChange={(e) => setExtUrl(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-xs"
           />
           <input
-            placeholder="Initial notes (optional)"
+            aria-label="Initial notes" placeholder="Initial notes (optional)"
             value={extNotes}
             onChange={(e) => setExtNotes(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-xs"
@@ -389,9 +388,10 @@ export function TrackerWorkspace() {
         </form>
       )}
 
-      {view === "kanban" ? (
+      {loading?<p role="status">Loading pipeline…</p>:!items.length&&!problem?<p className="ws-panel text-sm">{query||stage?"No applications match these filters.":"Track an external application or submit an approved application to start your pipeline."}</p>:null}
+ {view === "kanban" ? (
         <DndContext sensors={sensors} onDragEnd={onDragEnd}>
-          <div className="flex gap-4 overflow-x-auto pb-4">
+          <div role="region" aria-label="Pipeline stages" tabIndex={0} className="flex gap-4 overflow-x-auto pb-4">
             {visibleStages.map((stage) => (
               <KanbanColumn
                 key={stage}
@@ -448,9 +448,9 @@ export function TrackerWorkspace() {
             Stage: <strong>{preview.outcome_stage}</strong> · Provenance: {preview.provenance}
           </p>
           <div className="flex gap-3 pt-1">
-            <a href={`/tracker/${preview.id}`} className="font-medium text-primary underline">
+            <Link href={trackerLink(preview.id)} className="font-medium text-primary underline">
               Open full workspace
-            </a>
+            </Link>
             {preview.source_url && (
               <a
                 href={preview.source_url}

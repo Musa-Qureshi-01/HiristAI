@@ -1,6 +1,8 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import {routes,trackerLink} from "@/config/workspaces";import {useSearchParams} from "next/navigation";import {changeQuery,useUnsavedChanges} from "@/lib/use-workspace-state";import {useRef} from "react";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import { AlertTriangle, CheckCircle2, Clock, Copy, Sparkles, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -41,8 +43,9 @@ type FollowupItem = {
 const BUCKETS = ["due", "overdue", "upcoming", "snoozed", "completed", "dismissed"] as const;
 
 export function FollowupsWorkspace() {
-  const { getToken } = useAuth();
-  const [bucket, setBucket] = useState<string>("due");
+  const {authFetch,problem,setProblem}=useWorkspaceApi();
+  const params=useSearchParams();const bucket=BUCKETS.find(b=>b===params.get("bucket"))??"due";const tracking=params.get("tracking");
+ const latest=useRef(0);const preferred=useRef("");const [dirty,setDirty]=useState(false);useUnsavedChanges(dirty);
   const [items, setItems] = useState<FollowupItem[]>([]);
   const [selected, setSelected] = useState<FollowupItem | null>(null);
   const [subject, setSubject] = useState("");
@@ -51,40 +54,21 @@ export function FollowupsWorkspace() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getToken();
-      return fetch(url, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-    },
-    [getToken],
-  );
+
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const key=++latest.current;setLoading(true);setProblem("");setSelected(null);setItems([]);
     try {
       const res = await authFetch(followupsListUrl(bucket));
       if (res.ok) {
         const data: FollowupItem[] = await res.json();
-        setItems(data);
-        if (data[0]) {
-          setSelected(data[0]);
-          setSubject(data[0].latest_draft?.subject ?? "");
-          setBodyText(data[0].latest_draft?.body_text ?? "");
-        } else {
-          setSelected(null);
-        }
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [authFetch, bucket]);
+        if(key!==latest.current)return;
+ const list=tracking?data.filter(f=>f.tracking_id===tracking):data;setItems(list);
+ const target=list.find(f=>f.id===preferred.current)??list[0];
+ if(target){setSelected(target);setSubject(target.latest_draft?.subject??"");setBodyText(target.latest_draft?.body_text??"")}
+ setDirty(false);
+ }} finally{if(key===latest.current)setLoading(false)}
+ },[authFetch,bucket,tracking,setProblem]);
 
   useEffect(() => {
     void load();
@@ -118,31 +102,32 @@ export function FollowupsWorkspace() {
       method: "PATCH",
       body: JSON.stringify({ subject, body_text: bodyText }),
     });
-    if (res.ok) setNotice("Draft edits saved.");
+    if(res.ok){const saved=await res.json();setSelected({...selected,latest_draft:saved});setItems(list=>list.map(f=>f.id===selected.id?{...f,latest_draft:saved}:f));setDirty(false);setNotice("Draft edits saved.")}
     setBusy(false);
   }
 
   async function handleCopy() {
     if (!selected || !bodyText) return;
-    await navigator.clipboard.writeText(`Subject: ${subject}\n\n${bodyText}`);
-    await authFetch(followupCopyUrl(selected.id), { method: "POST" });
+    try{await navigator.clipboard.writeText(`Subject: ${subject}\n\n${bodyText}`);
+    }catch{setNotice("Clipboard unavailable. Select and copy the draft text manually.");return}if(selected.latest_draft&&!dirty)await authFetch(followupCopyUrl(selected.id), { method: "POST" });
     setNotice("Copied draft to clipboard (send manually from your email client — not auto-sent).");
   }
 
   async function handleAction(url: string, body?: object) {
     setBusy(true);
-    await authFetch(url, {
+    const res=await authFetch(url, {
       method: "POST",
       body: body ? JSON.stringify(body) : undefined,
     });
     setBusy(false);
-    await load();
+    if(res.ok)await load();
   }
 
   const staleNotice = items[0]?.mailbox_sync_stale ? items[0].sync_notice : "";
 
   return (
     <div className="space-y-6">
+<RequestNotice message={problem} dismiss={()=>setProblem("")}/>
       <div className="border-b border-border pb-5">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Follow-up Queue</p>
         <h1 className="mt-1 font-display text-3xl text-foreground">Application Follow-ups</h1>
@@ -154,13 +139,13 @@ export function FollowupsWorkspace() {
       {staleNotice && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>{staleNotice}</span>
+          <span>{staleNotice} <Link href={routes.integrations} className="underline">Review integrations</Link></span>
         </div>
       )}
 
       <div className="flex flex-wrap gap-2">
-        {BUCKETS.map((b) => (
-          <Button key={b} size="sm" variant={bucket === b ? "default" : "outline"} onClick={() => setBucket(b)}>
+        {tracking&&<Button disabled={dirty||busy} variant="outline" onClick={()=>changeQuery({tracking:""})}>Show all roles</Button>}{BUCKETS.map((b) => (
+          <Button key={b} size="sm" variant={bucket === b ? "default" : "outline"} aria-pressed={bucket===b} disabled={dirty||busy} onClick={()=>{setNotice(null);changeQuery({bucket:b})}}>
             {b.charAt(0).toUpperCase() + b.slice(1)}
           </Button>
         ))}
@@ -178,15 +163,15 @@ export function FollowupsWorkspace() {
             <div className="h-32 animate-pulse rounded-2xl border border-border bg-card/60" />
           ) : items.length === 0 ? (
             <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-              No follow-ups in {bucket}.
+              {!problem&&<>No follow-ups in {bucket}.</>}
             </div>
           ) : (
             items.map((item) => (
               <button
-                key={item.id}
+                key={item.id} disabled={dirty||busy}
                 type="button"
                 onClick={() => {
-                  setSelected(item);
+                  preferred.current=item.id;setSelected(item);setNotice(null);
                   setSubject(item.latest_draft?.subject ?? "");
                   setBodyText(item.latest_draft?.body_text ?? "");
                 }}
@@ -217,7 +202,7 @@ export function FollowupsWorkspace() {
                     Applied {new Date(selected.applied_at).toLocaleDateString()} · {selected.reason}
                   </p>
                   <Link
-                    href={`/tracker/${selected.tracking_id}`}
+                    href={trackerLink(selected.tracking_id)}
                     className="mt-1 inline-block text-xs font-medium text-primary hover:underline"
                   >
                     Open application timeline
@@ -228,7 +213,7 @@ export function FollowupsWorkspace() {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy||dirty}
                     onClick={() => void handleAction(followupSnoozeUrl(selected.id), { days: 3 })}
                   >
                     <Clock className="mr-1 h-3.5 w-3.5" /> Snooze 3d
@@ -236,14 +221,14 @@ export function FollowupsWorkspace() {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy||dirty}
                     onClick={() => void handleAction(followupDismissUrl(selected.id))}
                   >
                     <XCircle className="mr-1 h-3.5 w-3.5" /> Dismiss
                   </Button>
                   <Button
                     size="sm"
-                    disabled={busy}
+                    disabled={busy||dirty}
                     onClick={() => void handleAction(followupCompleteUrl(selected.id))}
                   >
                     <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Complete
@@ -254,27 +239,27 @@ export function FollowupsWorkspace() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Follow-up Draft
+                    Follow-up draft {dirty&&<button type="button" disabled={busy} className="ml-2 underline" onClick={()=>{setSubject(selected.latest_draft?.subject??"");setBodyText(selected.latest_draft?.body_text??"");setDirty(false)}}>Discard edits</button>}
                   </span>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleGenerateDraft()}>
+                  <Button size="sm" variant="outline" disabled={busy||dirty} onClick={() => void handleGenerateDraft()}>
                     <Sparkles className="mr-1.5 h-3.5 w-3.5" /> Generate Draft
                   </Button>
                 </div>
                 <input
                   value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="Subject line..."
+                  onChange={(e) => {setDirty(true);setNotice(null);setSubject(e.target.value)}}
+                  aria-label="Draft subject" disabled={busy} placeholder="Subject line..."
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                 />
                 <textarea
-                  rows={7}
+                  rows={7} aria-label="Draft body" disabled={busy}
                   value={bodyText}
-                  onChange={(e) => setBodyText(e.target.value)}
+                  onChange={(e) => {setDirty(true);setNotice(null);setBodyText(e.target.value)}}
                   placeholder="Generate or write a follow-up draft..."
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                 />
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={busy || !bodyText} onClick={() => void handleSaveDraft()}>
+                  <Button size="sm" variant="outline" disabled={busy || !bodyText.trim()||!subject.trim()} onClick={() => void handleSaveDraft()}>
                     Save Draft
                   </Button>
                   <Button size="sm" disabled={busy || !bodyText} onClick={() => void handleCopy()}>

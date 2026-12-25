@@ -1,6 +1,9 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import Link from "next/link";
+import {workspaceLink} from "@/config/workspaces";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import { Pause, Play, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -37,7 +40,7 @@ type MatchPreviewItem = {
   match_score: number | null;
   reasons: string[];
   compensation_unknown: boolean;
-  posting_age_unknown: boolean;
+  posting_age_unknown: boolean;notified_at?:string|null;
 };
 
 function splitCsv(val: string): string[] {
@@ -48,7 +51,7 @@ function splitCsv(val: string): string[] {
 }
 
 export function JobAlertsWorkspace() {
-  const { getToken } = useAuth();
+  const {authFetch,problem,setProblem}=useWorkspaceApi();const [inspected,setInspected]=useState(false);
   const [alerts, setAlerts] = useState<AlertRule[]>([]);
   const [previewItems, setPreviewItems] = useState<MatchPreviewItem[]>([]);
   const [historyItems, setHistoryItems] = useState<MatchPreviewItem[]>([]);
@@ -69,20 +72,7 @@ export function JobAlertsWorkspace() {
   const [maxAgeDays, setMaxAgeDays] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getToken();
-      return fetch(url, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-    },
-    [getToken],
-  );
+  
 
   const loadAlerts = useCallback(async () => {
     setLoading(true);
@@ -135,7 +125,7 @@ export function JobAlertsWorkspace() {
     });
     if (res.ok) {
       const data = await res.json();
-      setPreviewItems(data.items ?? []);
+      setPreviewItems(data.items ?? []);setInspected(true);
       setSelectedAlertId(null);
     }
   }
@@ -167,14 +157,14 @@ export function JobAlertsWorkspace() {
   }
 
   async function handleDelete(id: string) {
-    const res = await authFetch(jobAlertDetailUrl(id), { method: "DELETE" });
+    if(!window.confirm("Delete this alert and stop future matches?"))return;const res = await authFetch(jobAlertDetailUrl(id), { method: "DELETE" });
     if (res.ok) await loadAlerts();
   }
 
   async function loadMatches(id: string) {
-    setSelectedAlertId(id);
+    setHistoryItems([]);setSelectedAlertId(id);setInspected(false);
     const res = await authFetch(jobAlertMatchesUrl(id));
-    if (res.ok) setHistoryItems(await res.json());
+    if(res.ok){setHistoryItems(await res.json());setInspected(true)}
   }
 
   return (
@@ -182,14 +172,14 @@ export function JobAlertsWorkspace() {
       <div className="border-b border-border pb-5">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Job Alerts</p>
         <h1 className="mt-1 font-display text-3xl text-foreground">
-          Configurable Job Alerts &amp; Smart Matching
+          Alert rules &amp; matches
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Combine structured role filters with your candidate profile suitability score and preview matching roles before activating.
         </p>
       </div>
 
-      {error && (
+      <RequestNotice message={problem} dismiss={()=>setProblem("")}/>{error && !problem && (
         <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900">
           {error}
         </div>
@@ -201,8 +191,7 @@ export function JobAlertsWorkspace() {
             <h2 className="text-base font-semibold text-foreground">Create Job Alert</h2>
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-muted-foreground">Alert name</label>
-                <input
+                <label htmlFor="alert-alert-name" className="block text-xs font-medium text-muted-foreground">Alert name</label><input id="alert-alert-name"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -211,8 +200,7 @@ export function JobAlertsWorkspace() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Mode</label>
-                <select
+                <label htmlFor="alert-mode" className="block text-xs font-medium text-muted-foreground">Mode</label><select id="alert-mode"
                   value={mode}
                   onChange={(e) => setMode(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
@@ -222,8 +210,7 @@ export function JobAlertsWorkspace() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Target titles (comma-separated)</label>
-                <input
+                <label htmlFor="alert-target-titles-comma-separated-" className="block text-xs font-medium text-muted-foreground">Target titles (comma-separated)</label><input id="alert-target-titles-comma-separated-"
                   value={targetTitles}
                   onChange={(e) => setTargetTitles(e.target.value)}
                   placeholder="Backend Engineer, Platform"
@@ -231,8 +218,7 @@ export function JobAlertsWorkspace() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Required skills</label>
-                <input
+                <label htmlFor="alert-required-skills" className="block text-xs font-medium text-muted-foreground">Required skills</label><input id="alert-required-skills"
                   value={skills}
                   onChange={(e) => setSkills(e.target.value)}
                   placeholder="Python, PostgreSQL"
@@ -240,8 +226,7 @@ export function JobAlertsWorkspace() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Work mode</label>
-                <select
+                <label htmlFor="alert-work-mode" className="block text-xs font-medium text-muted-foreground">Work mode</label><select id="alert-work-mode"
                   value={remoteType}
                   onChange={(e) => setRemoteType(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
@@ -253,8 +238,7 @@ export function JobAlertsWorkspace() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Keywords</label>
-                <input
+                <label htmlFor="alert-keywords" className="block text-xs font-medium text-muted-foreground">Keywords</label><input id="alert-keywords"
                   value={keywords}
                   onChange={(e) => setKeywords(e.target.value)}
                   placeholder="distributed, API"
@@ -262,8 +246,7 @@ export function JobAlertsWorkspace() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Min salary (annual)</label>
-                <input
+                <label htmlFor="alert-min-salary-annual-" className="block text-xs font-medium text-muted-foreground">Min salary (annual)</label><input id="alert-min-salary-annual-"
                   type="number"
                   value={salaryMin}
                   onChange={(e) => setSalaryMin(e.target.value)}
@@ -272,8 +255,7 @@ export function JobAlertsWorkspace() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Frequency</label>
-                <select
+                <label htmlFor="alert-frequency" className="block text-xs font-medium text-muted-foreground">Frequency</label><select id="alert-frequency"
                   value={frequency}
                   onChange={(e) => setFrequency(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
@@ -284,8 +266,7 @@ export function JobAlertsWorkspace() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Min match score (%)</label>
-                <input
+                <label htmlFor="alert-min-match-score-" className="block text-xs font-medium text-muted-foreground">Min match score (%)</label><input id="alert-min-match-score-"
                   type="number"
                   min={0}
                   max={100}
@@ -295,8 +276,7 @@ export function JobAlertsWorkspace() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground">Max age (days)</label>
-                <input
+                <label htmlFor="alert-max-age-days-" className="block text-xs font-medium text-muted-foreground">Max age (days)</label><input id="alert-max-age-days-"
                   type="number"
                   min={1}
                   max={180}
@@ -343,7 +323,7 @@ export function JobAlertsWorkspace() {
                     className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-foreground">{a.name}</span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -355,17 +335,17 @@ export function JobAlertsWorkspace() {
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
                         Mode: {a.mode} · Matches: {a.match_count} · Last evaluated:{" "}
-                        {a.last_evaluated_at ? new Date(a.last_evaluated_at).toLocaleString() : "Pending"}
+                        {a.last_evaluated_at ? new Date(a.last_evaluated_at).toLocaleString() : "Pending"} · Last notification {a.last_notified_at?new Date(a.last_notified_at).toLocaleString():"None"}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Button size="sm" variant="outline" onClick={() => void loadMatches(a.id)}>
                         Matches
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => void togglePause(a)}>
+                      <Button size="sm" variant="outline" aria-label={`${a.is_active?"Pause":"Resume"} ${a.name}`} onClick={() => void togglePause(a)}>
                         {a.is_active ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => void handleDelete(a.id)}>
+                      <Button size="sm" variant="ghost" aria-label={`Delete ${a.name}`} onClick={() => void handleDelete(a.id)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </div>
@@ -382,20 +362,20 @@ export function JobAlertsWorkspace() {
           </h2>
           {(selectedAlertId ? historyItems : previewItems).length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              Click Preview Matches or select Matches on an existing alert to inspect qualifying roles.
+              {inspected?"No matches for this rule.":"Preview a rule or choose Matches on a saved alert."}
             </p>
           ) : (
             <ul className="space-y-2.5">
               {(selectedAlertId ? historyItems : previewItems).map((m) => (
                 <li key={m.job_id} className="rounded-xl border border-border bg-background/60 p-3 text-xs space-y-1">
-                  <div className="font-semibold text-foreground">{m.title}</div>
+                  <div className="font-semibold text-foreground"><Link className="underline" href={workspaceLink("jobs",{job:m.job_id})}>{m.title}</Link></div>
                   <div className="text-muted-foreground">
                     {m.company_name} · {m.location_raw || m.remote_type}
                   </div>
                   {m.match_score !== null && (
                     <div className="font-medium text-primary">Match score: {m.match_score.toFixed(0)}%</div>
                   )}
-                  <div className="text-muted-foreground">{m.reasons.join(" · ")}</div>
+                  <div className="text-muted-foreground">{m.reasons.join(" · ")}</div>{selectedAlertId&&<p>{m.notified_at?"Notified "+new Date(m.notified_at).toLocaleString():"No notification recorded"}</p>}
                 </li>
               ))}
             </ul>

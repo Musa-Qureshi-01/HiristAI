@@ -45,7 +45,7 @@ export function EChartBox({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    if (showTable||!el) return;
     const chart = echarts.init(el, undefined, { renderer: "canvas" });
     chartRef.current = chart;
     chart.setOption(option, true);
@@ -60,10 +60,10 @@ export function EChartBox({
       chart.dispose();
       chartRef.current = null;
     };
-  }, [option]);
+  }, [option,showTable]);
 
   return (
-    <figure className="rounded-xl border border-border bg-card p-5">
+    <figure className="relative min-w-0 max-w-full rounded-xl border border-border bg-card p-5">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-base font-semibold text-foreground">{title}</h3>
@@ -112,10 +112,10 @@ export function EChartBox({
             style={{ height }}
             role="img"
             aria-label={`${title}. ${caption}`}
-            className="w-full"
+            className="w-full min-w-0 max-w-full"
           />
           {tableColumns && tableRows && tableRows.length > 0 && (
-            <table className="sr-only">
+            <div className="sr-only"><table>
               <caption>{title}</caption>
               <thead>
                 <tr>
@@ -133,7 +133,7 @@ export function EChartBox({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </>
       )}

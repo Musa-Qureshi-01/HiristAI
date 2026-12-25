@@ -1,6 +1,11 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import {useSearchParams} from "next/navigation";
+import {changeQuery} from "@/lib/use-workspace-state";
+import {routes} from "@/config/workspaces";
+import {useRef} from "react";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import {
   Archive,
   Bell,
@@ -54,32 +59,18 @@ const CATEGORIES = [
 ] as const;
 
 export function NotificationsWorkspace() {
-  const { getToken } = useAuth();
+  const {authFetch,problem,setProblem}=useWorkspaceApi();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [tab, setTab] = useState<"all" | "unread">("all");
-  const [category, setCategory] = useState("");
-  const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
+  const params=useSearchParams();const latest=useRef(0);
+ const tab=params.get("view")==="unread"?"unread":"all",category=params.get("category")??"",query=params.get("q")??"";
+ const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
-      const token = await getToken();
-      return fetch(url, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-    },
-    [getToken],
-  );
+
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const key=++latest.current;setLoading(true);setProblem('');
     setError(null);
     try {
       const res = await authFetch(
@@ -91,57 +82,58 @@ export function NotificationsWorkspace() {
       );
       if (!res.ok) throw new Error(`Failed to load notifications (${res.status}).`);
       const data = await res.json();
-      setItems(data.items ?? []);
+      if(key!==latest.current)return;setItems(data.items ?? []);
       setUnreadCount(Number(data.unread_count ?? 0));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load notifications.");
+      if(key===latest.current)setError(err instanceof Error ? err.message : "Unable to load notifications.");
     } finally {
-      setLoading(false);
+      if(key===latest.current)setLoading(false);
     }
-  }, [authFetch, tab, category, query]);
+  }, [authFetch, tab, category, query,setProblem]);
 
   useEffect(() => {
-    void load();
+    const timer=setTimeout(()=>void load(),300);return ()=>clearTimeout(timer);
   }, [load]);
 
   async function handleReadAll() {
     const res = await authFetch(notificationsReadAllUrl(), { method: "POST" });
-    if (res.ok) await load();
+    if(res.ok){window.dispatchEvent(new Event("notifications-changed"));await load()}else setError("Could not update notifications. Try again.");
   }
 
   async function toggleRead(item: NotificationItem) {
     const url = item.read_at ? notificationUnreadUrl(item.id) : notificationReadUrl(item.id);
     const res = await authFetch(url, { method: "PATCH" });
-    if (res.ok) await load();
+    if(res.ok){window.dispatchEvent(new Event("notifications-changed"));await load()}else setError("Could not update notifications. Try again.");
   }
 
   async function handleArchive(id: string) {
     const res = await authFetch(notificationArchiveUrl(id), { method: "POST" });
-    if (res.ok) await load();
+    if(res.ok){window.dispatchEvent(new Event("notifications-changed"));await load()}else setError("Could not update notifications. Try again.");
   }
 
   return (
     <div className="space-y-6">
+<RequestNotice message={problem} dismiss={()=>setProblem("")}/>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
             Notification Center
           </p>
           <h1 className="mt-1 font-display text-3xl text-foreground">
-            Career Updates &amp; Action Inbox
+            Career updates
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {unreadCount} unread {unreadCount === 1 ? "notification" : "notifications"} across your applications, interviews, and alerts.
+            {loading?"Checking for updates…":error?"Updates unavailable":unreadCount+" unread "+(unreadCount===1?"notification":"notifications")+" across your applications, interviews, and alerts."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" asChild>
-            <Link href="/settings/notifications">
+            <Link href={routes.preferences}>
               <Settings className="mr-1.5 h-3.5 w-3.5" /> Preferences
             </Link>
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void handleReadAll()} disabled={unreadCount === 0}>
+          <Button size="sm" variant="outline" onClick={() => void handleReadAll()} disabled={loading||!!error||unreadCount === 0}>
             <CheckCheck className="mr-1.5 h-3.5 w-3.5" /> Mark all read
           </Button>
         </div>
@@ -149,11 +141,11 @@ export function NotificationsWorkspace() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Button size="sm" variant={tab === "all" ? "default" : "outline"} onClick={() => setTab("all")}>
+          <Button size="sm" variant={tab === "all" ? "default" : "outline"} onClick={() => changeQuery({view:"all"})}>
             All
           </Button>
-          <Button size="sm" variant={tab === "unread" ? "default" : "outline"} onClick={() => setTab("unread")}>
-            Unread ({unreadCount})
+          <Button size="sm" variant={tab === "unread" ? "default" : "outline"} onClick={() => changeQuery({view:"unread"})}>
+            Unread {!loading&&!error&&"("+unreadCount+")"}
           </Button>
         </div>
 
@@ -161,7 +153,7 @@ export function NotificationsWorkspace() {
           <select
             aria-label="Filter by category"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => changeQuery({category:e.target.value})}
             className="rounded-lg border border-border bg-card px-3 py-1.5 text-sm text-foreground"
           >
             {CATEGORIES.map((c) => (
@@ -174,8 +166,8 @@ export function NotificationsWorkspace() {
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search updates..."
+              onChange={(e) => changeQuery({q:e.target.value},true)}
+              aria-label="Search notifications" placeholder="Search updates..."
               className="rounded-lg border border-border bg-card py-1.5 pl-8 pr-3 text-sm text-foreground"
             />
           </div>
@@ -184,14 +176,14 @@ export function NotificationsWorkspace() {
 
       {error && (
         <div className="flex items-center justify-between rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900">
-          <span>{error}</span>
+          <span>{!problem&&error}</span>
           <Button size="sm" variant="outline" onClick={() => void load()}>
             Retry
           </Button>
         </div>
       )}
 
-      {loading ? (
+      {error?null:loading ? (
         <div className="space-y-2">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-20 animate-pulse rounded-xl border border-border bg-card/60" />
@@ -200,7 +192,7 @@ export function NotificationsWorkspace() {
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-10 text-center">
           <Bell className="mx-auto h-8 w-8 text-muted-foreground" />
-          <h2 className="mt-3 text-base font-semibold text-foreground">You are all caught up</h2>
+          <h2 className="mt-3 text-base font-semibold text-foreground">{query||category?"No matching notifications":"You are all caught up"}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             New job alert matches, interview reminders, and application updates will appear here.
           </p>

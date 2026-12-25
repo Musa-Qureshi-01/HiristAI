@@ -11,8 +11,9 @@ export const SheetTitle = DialogPrimitive.Title;
 export const SheetDescription = DialogPrimitive.Description;
 export function SheetContent({
   children,
+  closeLabel="Close navigation",
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content>) {
+}: ComponentProps<typeof DialogPrimitive.Content> & {closeLabel?:string}) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
@@ -22,7 +23,7 @@ export function SheetContent({
       >
         {children}
         <DialogPrimitive.Close
-          aria-label="Close navigation"
+          aria-label={closeLabel}
           className="absolute right-5 top-5 flex size-11 items-center justify-center rounded-lg hover:bg-muted"
         >
           <X className="size-5" aria-hidden="true" />

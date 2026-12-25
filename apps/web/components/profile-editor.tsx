@@ -1,5 +1,6 @@
 "use client";
 
+import {useUnsavedChanges} from "@/lib/use-workspace-state";
 import { useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { Button } from "./ui/button";
@@ -89,7 +90,7 @@ export function ProfileEditor({
   dashboard: boolean;
 }) {
   const { getToken } = useAuth();
-  const [profile, setProfile] = useState(initial);
+  const [dirty,setDirty]=useState(false);useUnsavedChanges(dirty);const [profile, setProfile] = useState(initial);
   const [editing, setEditing] = useState(!initial.preferences);
   const saved = profile.preferences;
   const [selected, setSelected] = useState<Preferences["arrangements"]>(
@@ -195,7 +196,7 @@ export function ProfileEditor({
       });
       if (!response.ok) await fail(response);
       setProfile(await response.json());
-      setEditing(false);
+      setDirty(false);setEditing(false);
       setMessage("Preferences saved.");
     });
   }
@@ -230,7 +231,7 @@ export function ProfileEditor({
       <section className={panel}>
         <h2 className="text-xl font-semibold">Job preferences</h2>
         {editing ? (
-          <form onSubmit={save}>
+          <form onChange={()=>setDirty(true)} onSubmit={save}>
             <fieldset disabled={busy} className="space-y-4">
               <label className="block">
                 Target roles{" "}
@@ -320,7 +321,7 @@ export function ProfileEditor({
                   variant="ghost"
                   onClick={() => {
                     setSelected(saved.arrangements);
-                    setEditing(false);
+                    setDirty(false);setEditing(false);
                     setError("");
                   }}
                 >

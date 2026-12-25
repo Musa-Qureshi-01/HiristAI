@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Unplug,
 } from "lucide-react";
+import {SettingsLinks} from "@/components/workspace";import {routes} from "@/config/workspaces";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -416,7 +417,7 @@ export function IntegrationsWorkspace() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8"><SettingsLinks current="integrations"/>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
@@ -432,7 +433,7 @@ export function IntegrationsWorkspace() {
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" asChild>
-            <Link href="/calendar">
+            <Link href={routes.calendar}>
               <Calendar className="mr-1.5 h-3.5 w-3.5" /> Career Calendar
             </Link>
           </Button>
@@ -444,7 +445,7 @@ export function IntegrationsWorkspace() {
       </div>
 
       {loadError && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{loadError}</span>
@@ -461,12 +462,12 @@ export function IntegrationsWorkspace() {
         </div>
       )}
 
-      <section className="space-y-3">
+{loading?<p className="ws-panel text-sm" role="status">Checking provider connections…</p>:!loadError&&<><section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
             Email Intelligence Providers
           </h2>
-          {loading && <span className="text-xs text-muted-foreground">Checking connection status...</span>}
+
         </div>
         <div className="grid gap-4 md:grid-cols-2">{emailProviders.map(renderProviderCard)}</div>
       </section>
@@ -496,7 +497,7 @@ export function IntegrationsWorkspace() {
             </code>
           ))}
         </div>
-      </section>
-    </div>
-  );
+</section></>}
+</div>
+);
 }

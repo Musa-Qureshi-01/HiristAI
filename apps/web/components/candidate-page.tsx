@@ -1,10 +1,12 @@
 import { auth } from "@clerk/nextjs/server";
 import { SignOutButton } from "@clerk/nextjs";
 import { redirect } from "next/navigation";
-import { CandidateNav } from "./candidate-nav";
+import {SettingsLinks,WorkspaceHeader,WorkspaceLinks} from "./workspace";
+import Link from "next/link";
+import { routes } from "@/config/workspaces";
 import { ProfileEditor } from "./profile-editor";
 import { UnifiedDashboard } from "@/features/dashboard/components/unified-dashboard";
-import { PersonalizedFeed } from "@/features/personalization/components/personalized-feed";
+
 import { Button } from "./ui/button";
 import { profileUrl, type Profile } from "@/lib/profile";
 
@@ -17,7 +19,7 @@ export async function CandidatePage({
 }) {
   const session = await auth();
   if (!session.userId) redirect("/auth/login");
-  const path = dashboard ? "/dashboard" : "/profile-setup";
+  const path = dashboard ? routes.dashboard : routes.profile;
   const notification = uploadNotice && (
     <p
       role={uploadNotice === "failed" ? "alert" : "status"}
@@ -41,7 +43,7 @@ export async function CandidatePage({
     if (typeof profile.complete !== "boolean") throw new Error();
   } catch {
     return (
-      <main className="mx-auto max-w-lg space-y-6 px-6 py-24">
+      <section className="mx-auto max-w-lg space-y-6 px-6 py-24">
         {notification}
         <h1 className="text-3xl font-semibold">
           Your profile couldn’t be loaded
@@ -53,36 +55,14 @@ export async function CandidatePage({
           <a href={path}>Try again</a>
         </Button>{" "}
         <SignOutButton />
-      </main>
+      </section>
     );
   }
-  if (!dashboard && profile.complete) redirect("/dashboard");
-  return (
-    <main className={dashboard ? "mx-auto max-w-6xl px-5 py-6 md:py-10" : "mx-auto max-w-2xl px-5 py-10 md:py-16"}>
-      {dashboard ? (
-        <CandidateNav current="/dashboard" />
-      ) : (
-        <div className="mb-10 flex items-center justify-between border-b border-border pb-4">
-          <a href="/" className="wordmark">
-            Hirist<span className="italic">AI</span>
-          </a>
-          <SignOutButton>
-            <Button variant="ghost" size="sm">Sign out</Button>
-          </SignOutButton>
-        </div>
-      )}
-      <h1 className="heading-sub">
-        {dashboard ? "Candidate command center" : "Set up your job search"}
-      </h1>
-      <p className="mt-2 mb-8 text-sm text-muted-foreground">
-        {dashboard
-          ? "Review urgent actions, application metrics, matched jobs, and your résumé."
-          : "Tell us which roles you’re looking for, then add your résumé to finish setup."}
-      </p>
-      {notification}
-      {dashboard && <UnifiedDashboard />}
-      <ProfileEditor initial={profile} dashboard={dashboard} />
-      {dashboard && <PersonalizedFeed />}
-    </main>
-  );
+
+ if(!dashboard)return <div className="max-w-3xl"><WorkspaceHeader title={profile.complete?"Profile & preferences":"Set up your job search"} description="Choose target roles, locations and work preferences, then manage your source résumé."/><SettingsLinks current="profile"/><ProfileEditor initial={profile} dashboard={profile.complete}/><Link className="my-4 inline-block underline" href={routes.jobs}>Browse jobs →</Link><div className="ws-panel mt-5 text-sm"><h2 className="font-semibold">Account & privacy</h2><p className="my-2">Use your account menu to manage sign-in and sessions. Review provider permissions or disconnect accounts in Integrations.</p><Link className="underline" href={routes.integrations}>Review connected accounts</Link></div></div>
+ return <><WorkspaceHeader title="Dashboard" description="Your applications, upcoming interviews and next steps."><Button asChild variant="accent"><Link href={routes.jobs}>Browse jobs →</Link></Button></WorkspaceHeader>
+ {notification}
+ {(!profile.complete)&&<Link className="ws-panel mb-5 block text-sm font-medium underline" href={routes.profile}>Finish your profile to improve job matches →</Link>}
+ <UnifiedDashboard/>
+ <WorkspaceLinks links={[["profile","Edit profile"],["resumes","Open résumé studio"],["saved","Saved jobs"]]}/></>
 }

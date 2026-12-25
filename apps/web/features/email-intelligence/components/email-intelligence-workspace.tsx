@@ -1,6 +1,13 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import {useRef} from "react";
+import Link from "next/link";
+import {useSearchParams} from "next/navigation";
+import {workspaceLink,routes} from "@/config/workspaces";
+import {changeQuery} from "@/lib/use-workspace-state";
+import {MailNavigation,MailCategory} from "@/features/responses/components/mail-filters";
+import {useWorkspaceApi} from "@/lib/use-workspace-api";
+import {RequestNotice} from "@/components/request-notice";
 import { ExternalLink, Inbox, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -34,47 +41,32 @@ type MessageDetail = MessageSummary & {
 };
 
 export function EmailIntelligenceWorkspace() {
-  const { getToken } = useAuth();
+  const {authFetch,problem,setProblem}=useWorkspaceApi();
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [selected, setSelected] = useState<MessageDetail | null>(null);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
-
-  const authFetch = useCallback(
-    async (url: string) => {
-      const token = await getToken();
-      return fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-    },
-    [getToken],
-  );
-
-  const loadMessages = useCallback(async () => {
-    const res = await authFetch(emailMessagesUrl({ category: category || undefined, q: query || undefined }));
+  const params=useSearchParams();
+ const query=params.get("q")??"",category=params.get("category")??"",message=params.get("message");
+ const [loading,setLoading]=useState(true);const latest=useRef(0);
+ const loadMessages = useCallback(async () => {
+    const key=++latest.current;setLoading(true);setProblem("");const res = await authFetch(emailMessagesUrl({ category: category || undefined, q: query || undefined }));
     if (res.ok) {
       const data = await res.json();
-      setMessages(data.items ?? []);
+      if(key===latest.current)setMessages(data.items ?? []);
     }
-  }, [authFetch, category, query]);
+  if(key===latest.current)setLoading(false)}, [authFetch, category, query,setProblem]);
 
   useEffect(() => {
-    void loadMessages();
-  }, [loadMessages]);
-
-  async function selectMessage(id: string) {
-    const res = await authFetch(emailMessageDetailUrl(id));
-    if (res.ok) {
-      setSelected(await res.json());
-    }
-  }
-
-  return (
+    const t=setTimeout(()=>void loadMessages(),300);return ()=>{clearTimeout(t);latest.current++}
+ },[loadMessages]);
+ useEffect(()=>{let current=true;setSelected(null);if(!message)return;
+ void (async()=>{const res=await authFetch(emailMessageDetailUrl(encodeURIComponent(message)));if(res.ok){const data=await res.json();if(current)setSelected(data)}})();return ()=>{current=false}},[authFetch,message]);
+ return (
     <div className="space-y-5">
+<MailNavigation current="inbox"/><RequestNotice message={problem} dismiss={()=>setProblem("")}/>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
-            TASK-09A · Email Intelligence
+            Email Intelligence
           </p>
           <h1 className="mt-1 font-display text-3xl text-foreground">Recruitment Correspondence</h1>
         </div>
@@ -83,25 +75,13 @@ export function EmailIntelligenceWorkspace() {
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <input
               aria-label="Search recruitment emails"
-              placeholder="Search sender or subject..."
+              placeholder="Sender or subject"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => changeQuery({q:e.target.value,message:""},true)}
               className="rounded-lg border border-border bg-card py-1.5 pl-8 pr-3 text-xs"
             />
           </div>
-          <select
-            aria-label="Filter by category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs"
-          >
-            <option value="">All categories</option>
-            <option value="interview_invite">Interview Invite</option>
-            <option value="assessment">Online Assessment</option>
-            <option value="acknowledgement">Acknowledgement</option>
-            <option value="rejection">Rejection</option>
-            <option value="offer">Offer</option>
-          </select>
+          <MailCategory value={category}/>
           <Button size="sm" variant="outline" onClick={() => void loadMessages()}>
             Search
           </Button>
@@ -110,14 +90,14 @@ export function EmailIntelligenceWorkspace() {
 
       {/* Split-pane inbox layout */}
       <div className="grid min-h-[480px] gap-4 lg:grid-cols-[360px_1fr]">
-        <div className="divide-y divide-border overflow-y-auto rounded-2xl border border-border bg-card">
-          {messages.length === 0 ? (
+        <div className="max-h-[40vh] lg:max-h-[70vh] divide-y divide-border overflow-y-auto rounded-2xl border border-border bg-card">
+          {loading?<p className="p-5" role="status">Loading messages…</p>:!messages.length&&problem?null:!messages.length&&(query||category)?<p className="p-5 text-sm">No messages match these filters.</p>:messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-muted-foreground">
               <Inbox className="mb-2 h-6 w-6 text-muted-foreground/60" />
               No recruitment emails ingested yet. Connect an account in{" "}
-              <a href="/settings/integrations" className="mt-1 underline text-primary">
+              <Link href={routes.integrations} className="mt-1 underline text-primary">
                 Integration Settings
-              </a>
+              </Link>
               .
             </div>
           ) : (
@@ -125,7 +105,7 @@ export function EmailIntelligenceWorkspace() {
               <button
                 key={m.id}
                 type="button"
-                onClick={() => void selectMessage(m.id)}
+                aria-pressed={m.id===message} onClick={()=>changeQuery({message:m.id})}
                 className={`w-full p-3.5 text-left transition hover:bg-secondary/40 ${
                   selected?.id === m.id ? "bg-secondary/60" : ""
                 }`}
@@ -136,7 +116,7 @@ export function EmailIntelligenceWorkspace() {
                   </span>
                   {m.category && (
                     <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                      {m.category}
+                      {m.category.replaceAll("_"," ")}
                     </span>
                   )}
                 </div>
@@ -150,7 +130,7 @@ export function EmailIntelligenceWorkspace() {
         <div className="rounded-2xl border border-border bg-card p-5">
           {!selected ? (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              Select a recruitment message from the left pane to inspect sanitized content and extracted actions.
+              Choose a message to read it and review the requested actions.
             </div>
           ) : (
             <div className="space-y-4">
@@ -174,7 +154,7 @@ export function EmailIntelligenceWorkspace() {
                 )}
               </div>
 
-              {selected.requested_action && (
+              {selected.linked_application_id&&<Link className="text-sm underline" href={workspaceLink("applications",{application:selected.linked_application_id})}>Open associated application</Link>}{selected.requested_action && (
                 <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
                   <strong>Action Item:</strong> {selected.requested_action}
                 </div>

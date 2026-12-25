@@ -17,5 +17,4 @@ export const submitApplicationUrl = (id: string) =>
 export const cancelApplicationUrl = (id: string) =>
   gatewayUrl(`/api/v1/applications/applications/${id}/cancel`);
 export const answerBankUrl = () => gatewayUrl("/api/v1/applications/answer-bank");
-export const recommendationsForApplyUrl = () =>
-  gatewayUrl("/api/v1/matching/recommendations?page_size=10");
+export const applicationEventsUrl=(id:string)=>gatewayUrl(`/api/v1/applications/applications/${encodeURIComponent(id)}/events`);

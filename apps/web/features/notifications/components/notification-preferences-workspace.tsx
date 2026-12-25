@@ -1,5 +1,6 @@
 "use client";
 
+import {SettingsLinks} from "@/components/workspace";import {useUnsavedChanges} from "@/lib/use-workspace-state";
 import { useAuth } from "@clerk/nextjs";
 import { Save } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -35,7 +36,7 @@ const CONFIGURABLE_CATEGORIES = [
 
 export function NotificationPreferencesWorkspace() {
   const { getToken } = useAuth();
-  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [dirty,setDirty]=useState(false);useUnsavedChanges(dirty);const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -62,7 +63,7 @@ export function NotificationPreferencesWorkspace() {
     try {
       const res = await authFetch(notificationPreferencesUrl());
       if (!res.ok) throw new Error(`Failed to load preferences (${res.status})`);
-      setPrefs(await res.json());
+      setPrefs(await res.json());setDirty(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load notification preferences.");
     } finally {
@@ -97,7 +98,7 @@ export function NotificationPreferencesWorkspace() {
         }),
       });
       if (!res.ok) throw new Error(`Save failed (${res.status})`);
-      setPrefs(await res.json());
+      setPrefs(await res.json());setDirty(false);
       setNotice("Notification preferences saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save preferences.");
@@ -137,7 +138,7 @@ export function NotificationPreferencesWorkspace() {
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-6">
+    <form onChange={()=>{setDirty(true);setNotice(null)}} onSubmit={handleSave} className="space-y-6"><SettingsLinks current="preferences"/>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Settings</p>
@@ -180,8 +181,7 @@ export function NotificationPreferencesWorkspace() {
             />
           </label>
           <div>
-            <label className="block text-xs font-medium text-muted-foreground">Digest frequency</label>
-            <select
+            <label htmlFor="pref-digest-frequency" className="block text-xs font-medium text-muted-foreground">Digest frequency</label><select id="pref-digest-frequency"
               value={prefs.digest_frequency}
               onChange={(e) => setPrefs({ ...prefs, digest_frequency: e.target.value })}
               className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
@@ -193,8 +193,7 @@ export function NotificationPreferencesWorkspace() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-muted-foreground">Default follow-up interval (days)</label>
-            <input
+            <label htmlFor="pref-default-follow-up-interval-days-" className="block text-xs font-medium text-muted-foreground">Default follow-up interval (days)</label><input id="pref-default-follow-up-interval-days-"
               type="number"
               min={1}
               max={60}
@@ -208,8 +207,7 @@ export function NotificationPreferencesWorkspace() {
         <section className="space-y-4 rounded-2xl border border-border bg-card p-5">
           <h2 className="text-sm font-semibold text-foreground">Quiet Hours &amp; Timezone</h2>
           <div>
-            <label className="block text-xs font-medium text-muted-foreground">Timezone</label>
-            <input
+            <label htmlFor="pref-timezone" className="block text-xs font-medium text-muted-foreground">Timezone</label><input id="pref-timezone"
               value={prefs.timezone}
               onChange={(e) => setPrefs({ ...prefs, timezone: e.target.value })}
               placeholder="America/New_York or UTC"
@@ -226,8 +224,7 @@ export function NotificationPreferencesWorkspace() {
           </label>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-muted-foreground">Start (local)</label>
-              <input
+              <label htmlFor="pref-start-local-" className="block text-xs text-muted-foreground">Start (local)</label><input id="pref-start-local-"
                 type="time"
                 value={prefs.quiet_start_local}
                 onChange={(e) => setPrefs({ ...prefs, quiet_start_local: e.target.value })}
@@ -235,8 +232,7 @@ export function NotificationPreferencesWorkspace() {
               />
             </div>
             <div>
-              <label className="block text-xs text-muted-foreground">End (local)</label>
-              <input
+              <label htmlFor="pref-end-local-" className="block text-xs text-muted-foreground">End (local)</label><input id="pref-end-local-"
                 type="time"
                 value={prefs.quiet_end_local}
                 onChange={(e) => setPrefs({ ...prefs, quiet_end_local: e.target.value })}
@@ -245,8 +241,7 @@ export function NotificationPreferencesWorkspace() {
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-muted-foreground">Quiet hours policy</label>
-            <select
+            <label htmlFor="pref-quiet-hours-policy" className="block text-xs font-medium text-muted-foreground">Quiet hours policy</label><select id="pref-quiet-hours-policy"
               value={prefs.quiet_hours_policy}
               onChange={(e) => setPrefs({ ...prefs, quiet_hours_policy: e.target.value })}
               className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"

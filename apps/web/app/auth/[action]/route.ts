@@ -1,8 +1,9 @@
+import { candidateReturn } from "@/config/workspaces";
 import { createClerkAuth } from "@hiristai/auth";
 import { NextResponse } from "next/server";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: RouteContext<"/auth/[action]">,
 ) {
   const { action } = await context.params;
@@ -12,7 +13,7 @@ export async function GET(
   const links = createClerkAuth({
     accountPortalOrigin: process.env.CLERK_ACCOUNT_PORTAL_ORIGIN!,
     returnUrl: new URL(
-      action === "login" ? "/dashboard" : "/profile-setup",
+      action === "login" ? candidateReturn(new URL(request.url).searchParams.get("next")) : "/profile-setup",
       process.env.APP_ORIGIN!,
     ).href,
   });

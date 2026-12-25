@@ -152,41 +152,36 @@ export type UnifiedDashboardOverview = {
   recent_applications: Array<{
     id: string;
     job_title: string;
-    employer_name: string;
-    status: string;
+    company_name: string;
+    is_uncertain_submission:boolean;
     outcome_stage: string;
-    updated_at: string;
   }>;
   approvals_pending_count: number;
   unread_notifications_count: number;
   upcoming_interviews: Array<{
     id: string;
     title: string;
-    round_type: string;
-    scheduled_at: string | null;
-    status: string;
+    starts_at:string;
   }>;
   pending_assessments: Array<{
     id: string;
     title: string;
-    due_at: string | null;
-    status: string;
+    deadline_at:string|null;
   }>;
   due_followups_count: number;
   recent_job_alerts_count: number;
   recommendations_count: number;
   integration_health: Array<{
     provider: string;
-    status: string;
-    last_synced_at: string | null;
+    health_status:string; account_email:string;
   }>;
   sync_warnings: string[];
   career_summary: {
-    total_30d_applications?: number;
+    total_30d?: number;
     response_rate_pct?: number | null;
-    interviews_30d?: number;
+    interview_rate_pct?:number|null;
     offers_30d?: number;
-    insufficient_data?: boolean;
+
   };
 };
 

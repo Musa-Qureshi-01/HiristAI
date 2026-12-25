@@ -11,6 +11,7 @@ import {
   Clock,
   Sparkles,
 } from "lucide-react";
+import {routes,trackerLink} from "@/config/workspaces";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -56,7 +57,7 @@ export function UnifiedDashboard() {
   if (!data) {
     return (
       <div className="mb-8 rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">
-        Loading your career command center…
+        Loading dashboard…
       </div>
     );
   }
@@ -71,40 +72,40 @@ export function UnifiedDashboard() {
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{data.sync_warnings[0]}</span>
           </div>
-          <Link href="/settings/integrations" className="font-semibold underline underline-offset-4">
+          <Link href={routes.integrations} className="font-semibold underline underline-offset-4">
             Check Integrations
           </Link>
         </div>
       )}
 
       {/* Action Strip */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <ActionCard
-          href="/applications"
+          href={routes.applications}
           icon={<CheckCircle2 className="h-4 w-4 text-primary" />}
           label="Pending Approvals"
           value={String(data.approvals_pending_count)}
           hint="Application packets waiting"
         />
         <ActionCard
-          href="/notifications"
+          href={routes.notifications}
           icon={<Bell className="h-4 w-4 text-primary" />}
           label="Unread Alerts"
           value={String(data.unread_notifications_count)}
           hint={`${data.recent_job_alerts_count} job alert matches`}
         />
         <ActionCard
-          href="/follow-ups"
+          href={routes.followups}
           icon={<Clock className="h-4 w-4 text-primary" />}
           label="Due Follow-ups"
           value={String(data.due_followups_count)}
           hint={`${data.pending_assessments.length} assessments pending`}
         />
         <ActionCard
-          href="/analytics"
+          href={routes.analytics}
           icon={<Sparkles className="h-4 w-4 text-primary" />}
-          label="30-Day Analytics"
-          value={String(summary.total_30d_applications ?? 0)}
+          label="Applied · 30 days"
+          value={String(summary.total_30d ?? "—")}
           hint={
             summary.response_rate_pct != null
               ? `${summary.response_rate_pct.toFixed(1)}% response rate`
@@ -113,15 +114,16 @@ export function UnifiedDashboard() {
         />
       </div>
 
+      <Link href={routes.matches} className="flex flex-nowrap items-center justify-between gap-3 rounded-2xl border border-border bg-accent-soft p-5 hover:bg-accent"><span><span className="block font-semibold">Recommended jobs</span><span className="text-sm">{data.recommendations_count} matches · Review fit, skills and eligibility</span></span><ArrowRight size={19}/></Link>
       {/* Upcoming Interviews & Recent Applications */}
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-border bg-card p-5 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-nowrap items-center justify-between gap-1">
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               <Calendar className="h-4 w-4 text-primary" />
               Upcoming Interviews & Assessments
             </h2>
-            <Link href="/interviews" className="text-xs font-medium text-primary hover:underline">
+            <Link href={routes.interviews} className="text-xs font-medium text-primary hover:underline">
               View all
             </Link>
           </div>
@@ -134,13 +136,13 @@ export function UnifiedDashboard() {
               {data.upcoming_interviews.slice(0, 3).map((iv) => (
                 <li key={iv.id} className="flex items-center justify-between rounded-lg border border-border/60 px-3 py-2">
                   <span className="font-medium text-foreground">{iv.title}</span>
-                  <span className="text-muted-foreground">{iv.round_type}</span>
+                  <span className="text-muted-foreground">{new Date(iv.starts_at).toLocaleString()}</span>
                 </li>
               ))}
               {data.pending_assessments.slice(0, 2).map((asmt) => (
                 <li key={asmt.id} className="flex items-center justify-between rounded-lg border border-border/60 px-3 py-2">
                   <span className="font-medium text-foreground">{asmt.title}</span>
-                  <span className="text-muted-foreground">Assessment</span>
+                  <span className="text-muted-foreground">{asmt.deadline_at?new Date(asmt.deadline_at).toLocaleString():"Assessment"}</span>
                 </li>
               ))}
             </ul>
@@ -148,27 +150,26 @@ export function UnifiedDashboard() {
         </div>
 
         <div className="rounded-xl border border-border bg-card p-5 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-nowrap items-center justify-between gap-1">
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               <Briefcase className="h-4 w-4 text-primary" />
               Recent Applications
             </h2>
-            <Link href="/tracker" className="text-xs font-medium text-primary hover:underline">
+            <Link href={routes.tracker} className="text-xs font-medium text-primary hover:underline">
               Open Tracker
             </Link>
           </div>
           {data.recent_applications.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              No tracked applications yet. Browse matched jobs to get started.
+              No tracked applications yet. <Link className="underline" href={routes.matches}>Review matched jobs</Link>
             </p>
           ) : (
             <ul className="space-y-2 text-xs">
               {data.recent_applications.slice(0, 4).map((app) => (
                 <li key={app.id} className="flex items-center justify-between rounded-lg border border-border/60 px-3 py-2">
-                  <div className="truncate pr-2">
+                  <Link href={trackerLink(app.id)} className="pr-2 hover:underline">
                     <span className="font-medium text-foreground">{app.job_title}</span>
-                    <span className="text-muted-foreground"> · {app.employer_name}</span>
-                  </div>
+                    <span className="text-muted-foreground"> · {app.company_name}</span></Link>
                   <span className="shrink-0 rounded bg-muted px-2 py-0.5 text-[11px] font-medium">
                     {app.outcome_stage}
                   </span>
@@ -200,7 +201,7 @@ function ActionCard({
       href={href}
       className="group rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/40"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex flex-nowrap items-center justify-between gap-1">
         <span className="text-xs font-medium text-muted-foreground">{label}</span>
         {icon}
       </div>

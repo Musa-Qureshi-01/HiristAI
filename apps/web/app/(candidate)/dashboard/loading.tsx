@@ -1,1 +1,1 @@
-export { default } from "../jobs/loading";
+export { default } from "../loading";

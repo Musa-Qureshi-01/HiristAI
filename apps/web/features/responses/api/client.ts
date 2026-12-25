@@ -3,9 +3,9 @@ function gatewayUrl(path: string) {
   return new URL(path, base).href;
 }
 
-export const responsesListUrl = (needsReview?: boolean) => {
+export const responsesListUrl = (needsReview?: boolean,category?:string) => {
   const u = new URL(gatewayUrl("/api/v1/responses/responses"));
-  if (needsReview !== undefined) u.searchParams.set("needs_review", String(needsReview));
+  if(category)u.searchParams.set("category",category);if (needsReview !== undefined) u.searchParams.set("needs_review", String(needsReview));
   return u.href;
 };
 

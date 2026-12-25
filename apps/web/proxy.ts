@@ -1,7 +1,16 @@
+import { NextResponse } from "next/server";
 import { clerkMiddleware } from "@clerk/nextjs/server";
 
 export default clerkMiddleware(
-  () => undefined,
+  async (auth,request) => {
+    const { pathname,search }=request.nextUrl;
+    if(pathname.startsWith("/auth/")||pathname.startsWith("/__clerk/"))return;
+    if(!(await auth()).userId){
+      const login=new URL("/auth/login",request.url);
+      login.searchParams.set("next",pathname+search);
+      return NextResponse.redirect(login);
+    }
+  },
   () => {
     if (
       !process.env.CLERK_SECRET_KEY ||

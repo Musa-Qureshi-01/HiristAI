@@ -35,5 +35,3 @@ export const coverLetterDetailUrl = (id: string) =>
   gatewayUrl(`/api/v1/resumes/cover-letters/${id}`);
 export const exportCoverLetterUrl = (id: string) =>
   gatewayUrl(`/api/v1/resumes/cover-letters/${id}/export`);
-export const recommendationsForTailorUrl = () =>
-  gatewayUrl("/api/v1/matching/recommendations", { page_size: 10 });

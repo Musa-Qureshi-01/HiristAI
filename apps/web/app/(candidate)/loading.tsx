@@ -1,0 +1,1 @@
+export default function Loading(){return <div role="status" className="space-y-5"><span className="sr-only">Loading workspace…</span>{["h-9 w-48","h-16","h-48"].map(size=><div key={size} className={"rounded-xl bg-muted motion-safe:animate-pulse "+size}/>)}</div>}
