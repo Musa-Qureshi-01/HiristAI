@@ -22,9 +22,12 @@ const geistMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "HiristAI — Career intelligence & controlled job applications",
+  title: "HiristAI",
   description:
     "Discover verified openings globally, understand why a role fits, and prepare evidence-grounded applications under your control.",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+  },
   openGraph: {
     title: "HiristAI — Clarity in every application",
     description:

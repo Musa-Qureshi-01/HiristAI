@@ -2,7 +2,7 @@
     "name": "@repo/api",
     "private": true,
     "scripts": {
-        "dev": "uv run --locked uvicorn src.main:app --host 127.0.0.1 --port 4001 --reload"
+        "dev": "uv run --locked python -m uvicorn src.main:app --host 127.0.0.1 --port 4001 --reload"
     },
     "dependencies": {
         "@hiristai/database": "0.1.0",
