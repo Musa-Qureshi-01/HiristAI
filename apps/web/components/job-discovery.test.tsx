@@ -17,7 +17,7 @@ const empty = { items: [], total: 0, page: 1, page_size: 20 };
 
 it("renders an empty state only for a successful empty response", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(empty)));
-  const markup = renderToStaticMarkup(await JobsPage());
+  const markup = renderToStaticMarkup(await JobsPage({ params: Promise.resolve({}), searchParams: Promise.resolve({}) }));
   expect(markup).toContain("No matching jobs found");
   expect(markup).not.toContain("Retry jobs");
 });
@@ -25,7 +25,7 @@ it("renders an empty state only for a successful empty response", async () => {
 it("renders successful job results", async () => {
   const job = { metadata_only: true, id: "fixture", title: "Backend Engineer", company_name: "Acme", location_raw: null, apply_url: "https://example.com/jobs/1" };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...empty, items: [job], total: 1 })));
-  const markup = renderToStaticMarkup(await JobsPage());
+  const markup = renderToStaticMarkup(await JobsPage({ params: Promise.resolve({}), searchParams: Promise.resolve({}) }));
   expect(markup).toContain("Backend Engineer");
   expect(markup).not.toContain("No matching jobs found");
 });
@@ -34,7 +34,7 @@ it.each(["http", "network"])("renders an explicit %s error and retry action, not
   vi.stubGlobal("fetch", kind === "http"
     ? vi.fn().mockResolvedValue(new Response("private response", { status: 503 }))
     : vi.fn().mockRejectedValue(new Error("private network details")));
-  const markup = renderToStaticMarkup(await JobsPage());
+  const markup = renderToStaticMarkup(await JobsPage({ params: Promise.resolve({}), searchParams: Promise.resolve({}) }));
   expect(markup).toContain('role="alert"');
   expect(markup).toContain("Retry jobs");
   expect(markup).not.toContain("No matching jobs found");
