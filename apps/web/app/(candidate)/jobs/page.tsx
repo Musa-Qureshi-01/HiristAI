@@ -1,3 +1,4 @@
+import { jobFilters } from "@/lib/job-filters";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 
@@ -15,12 +16,18 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
   const view =
     params.view === "matches" || params.view === "saved" ? params.view : "jobs";
 
+  const criteria = jobFilters(params);
+  const { filters, source, page, roles } = criteria;
   let initial: JobSearchResponse | undefined;
   let initialError: string | undefined;
   if (view === "jobs") {
     try {
       const token = await session.getToken();
-      initial = await loadJobs(token, undefined, AbortSignal.timeout(10000));
+      initial = await loadJobs(
+        token,
+        { ...filters, role: roles, page, source },
+        AbortSignal.timeout(10000),
+      );
     } catch (error) {
       initialError = requestErrorMessage(
         error,
@@ -50,9 +57,13 @@ export default async function JobsPage({ searchParams }: PageProps<"/jobs">) {
         ]}
       />
       {view === "jobs" ? (
-        <JobDiscovery initial={initial} initialError={initialError} />
+        <JobDiscovery
+          criteria={criteria}
+          initial={initial}
+          initialError={initialError}
+        />
       ) : (
-        <PersonalizedFeed key={view} />
+        <PersonalizedFeed key={view} saved={view === "saved"} />
       )}
     </>
   );
